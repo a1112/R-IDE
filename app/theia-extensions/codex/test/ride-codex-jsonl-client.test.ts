@@ -10,6 +10,25 @@ import { RideCodexJsonlClient, RideCodexJsonlTransport } from '../src/node/ride-
 import { RideCodexJsonlFramer } from '../src/node/ride-codex-jsonl-framer';
 import type { RideCodexResponse } from '../src/node/ride-codex-message-validator';
 
+test('framed output owns bytes independently of input and subsequent pushes', () => {
+    for (const fragmented of [false, true]) {
+        const framer = new RideCodexJsonlFramer(16);
+        const first = Buffer.from(fragmented ? 'hel' : 'hello\r\nnext\n');
+        const second = Buffer.from('lo\r\nnext\n');
+        let lines = framer.push(first);
+        if (fragmented) {
+            first.fill(0);
+            lines = framer.push(second);
+        }
+        first.fill(0);
+        second.fill(0);
+        framer.push(Buffer.from('later\n'));
+        assert.deepEqual(lines.map(line => Buffer.from(line).toString()), ['hello', 'next']);
+        lines[0].fill(0);
+        assert.equal(Buffer.from(lines[1]).toString(), 'next');
+    }
+});
+
 // @ts-expect-error A response must contain exactly one of result or error.
 const missingResponsePayload: RideCodexResponse = { kind: 'response', id: 1 };
 // @ts-expect-error A response cannot contain both result and error.

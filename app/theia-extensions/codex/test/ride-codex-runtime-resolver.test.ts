@@ -5,6 +5,7 @@
  ********************************************************************************/
 
 import assert from 'node:assert/strict';
+import { createHook } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
 import { constants as fsConstants, promises as realFs } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1654,15 +1655,25 @@ test('probe timeout escalates termination, settles once, and clears grace timers
     await t.test('synchronous exit from kill cannot install late dangling timers', async () => {
         const child = new FakeSpawnedProcess();
         child.onKill = () => child.emit('exit', null, 'SIGTERM');
-        const timeoutsBefore = process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length;
+        // Track timers created during this probe. Older unrelated timers may
+        // expire while it runs, so comparing process-wide counts is racy.
+        const activeTimeouts = new Set<number>();
+        const timerHook = createHook({
+            init(id, type) { if (type === 'Timeout') { activeTimeouts.add(id); } },
+            destroy(id) { activeTimeouts.delete(id); }
+        });
         const runner = new RideCodexBoundedExecRunner({
             platform: 'linux', spawn: () => child, terminationGraceMs: 1_000, terminationHardLimitMs: 2_000
         });
-        await assert.rejects(runner.run('/opt/codex', [], { timeoutMs: 5, maxOutputBytes: 100 }));
-        await new Promise(resolve => setImmediate(resolve));
-        const timeoutsAfter = process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length;
-        assert.equal(timeoutsAfter, timeoutsBefore);
-        assert.deepEqual(child.signals, ['SIGTERM']);
+        timerHook.enable();
+        try {
+            await assert.rejects(runner.run('/opt/codex', [], { timeoutMs: 5, maxOutputBytes: 100 }));
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(activeTimeouts.size, 0);
+            assert.deepEqual(child.signals, ['SIGTERM']);
+        } finally {
+            timerHook.disable();
+        }
     });
 });
 

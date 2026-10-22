@@ -33,7 +33,10 @@ export class RideCodexJsonlFramer {
 
                 const rawLine = this.joinBuffered();
                 const line = endsWithCarriageReturn ? rawLine.subarray(0, rawLine.length - 1) : rawLine;
-                lines.push(Buffer.from(line));
+                // appendBuffered owns its copies and joinBuffered either transfers
+                // that buffer or allocates a new one. Clearing the array below
+                // does not mutate the bytes, so another output copy is redundant.
+                lines.push(line);
                 this.clearBuffered();
                 offset = newline + 1;
                 newline = bytes.indexOf(0x0a, offset);
