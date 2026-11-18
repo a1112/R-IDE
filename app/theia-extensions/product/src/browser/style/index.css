@@ -9,25 +9,44 @@
 
 :root {
     --theia-branding-logo: url(../icons/TheiaIDE.png);
+    --theia-branding-icon: url(../icons/512-512.png);
+    --theia-branding-accent: #5088e7;
+}
+
+body[data-theia-branding="next"] {
+    --theia-branding-logo: url(../icons/TheiaIDE-next.png);
+    --theia-branding-icon: url(../icons/512-512-next.png);
+    /* The exact purple of the `next` application icon, so the product name matches it. */
+    --theia-branding-accent: #8b5cf6;
 }
 
 .theia-icon {
-    background-image: url("../icons/512-512.png");
+    background-image: var(--theia-branding-icon);
     background-position: center;
     background-repeat: no-repeat;
     background-size: contain;
 }
 
-body[data-theia-branding="next"] {
-    --theia-branding-logo: url(../icons/TheiaIDE-next.png);
+/*
+ * The application icon on the welcome tab, so the tab is recognizable the way a favicon makes a page.
+ * Tab icons in the main area are drawn as a mask tinted with `--theia-icon-foreground`, which would flatten
+ * the brand color, so the icon is put back as a plain background image. Core does the same for file icons,
+ * hence the selectors have to be as specific as the rules in its `tabs.css`.
+ */
+.lm-TabBar.theia-app-centers .lm-TabBar-tabIcon.tide-welcome-tab-icon,
+.lm-TabBar-tab.lm-mod-drag-image .lm-TabBar-tabIcon.tide-welcome-tab-icon {
+    /*
+     * `content-box` keeps the icon out of the `padding-right` that core gives every tab icon as the gap
+     * before the label. Without it the background fills the padding box and eats into that gap.
+     */
+    background: var(--theia-branding-icon) center/contain no-repeat content-box;
+    -webkit-mask: none;
+    mask: none;
+    min-height: var(--theia-icon-size);
 }
 
-body[data-theia-branding="next"] .theia-icon {
-    background-image: url("../icons/512-512-next.png");
-}
-
-.gs-blue-header {
-    color: #5088e7;
+.tide-branding-accent {
+    color: var(--theia-branding-accent);
     text-transform: capitalize;
     font-weight: 600;
 }
@@ -40,19 +59,91 @@ body[data-theia-branding="next"] .theia-icon {
     text-decoration: underline;
 }
 
-.gs-float {
-    float: right;
-    padding-left: 20px;
+/*
+ * The welcome page lays out its sections in two columns: what you can do on the left, what the IDE is on
+ * the right. `auto-fit` folds them into a single column on a narrow editor without needing a media query.
+ */
+.tide-welcome-grid {
+    display: grid;
+    /*
+     * `min()` keeps the track from staying at 320px once the widget gets narrower than that: the welcome
+     * widget suppresses horizontal scrolling, so anything wider than it would be clipped rather than
+     * reachable.
+     */
+    grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+    gap: calc(var(--theia-ui-padding) * 4);
+    align-items: start;
 }
 
-.gs-logo {
-    background-image: var(--theia-branding-logo);
-    background-position: center center;
-    background-repeat: no-repeat;
-    background-size: contain;
-    width: 250px;
-    height: 118px;
-    padding: 20px;
+.tide-welcome-column {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--theia-ui-padding) * 3);
+    /* Keeps the recent workspace paths ellipsizing instead of widening the column. */
+    min-width: 0;
+}
+
+/*
+ * The walkthroughs get a row of their own above the two columns, so that the onboarding is the first thing
+ * offered. Without a pending walkthrough the section renders nothing, and the row must not keep its margin.
+ */
+.tide-welcome-walkthroughs {
+    margin-bottom: calc(var(--theia-ui-padding) * 4);
+}
+
+.tide-welcome-walkthroughs:empty {
+    display: none;
+}
+
+/*
+ * Across the row rather than in the single column the cards form in the narrow side column of the framework
+ * welcome page. They keep the minimum and the measure of a column, so that a lone card stays the size of a
+ * card instead of stretching over the whole page.
+ */
+.tide-welcome-walkthroughs .gs-walkthrough-cards {
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-width: none;
+}
+
+.tide-welcome-walkthroughs .gs-walkthrough-card {
+    flex: 1 1 320px;
+    max-width: 420px;
+    /*
+     * The row decides how wide a card is, not its content: a flex item otherwise refuses to go below the
+     * width of its text, which makes a card with a longer title or description wider than the others.
+     */
+    min-width: 0;
+    /* A long unbreakable word would then reach out of the card rather than widen it. */
+    overflow-wrap: anywhere;
+}
+
+.tide-welcome-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: calc(var(--theia-ui-padding) * 3);
+}
+
+.tide-welcome-header h1 {
+    margin: 0;
+}
+
+.tide-welcome-header .gs-sub-header {
+    margin: calc(var(--theia-ui-padding) / 2) 0 0 0;
+}
+
+/*
+ * The header shows the square application icon rather than the wordmark logo. The icon is the same shape in
+ * every branding variant, so one box fits all of them, and being transparent it sits on a light and a dark
+ * theme alike. `.theia-icon` above supplies the image and swaps it per variant.
+ */
+.tide-welcome-header .tide-welcome-icon {
+    flex: 0 0 auto;
+    width: 64px;
+    height: 64px;
+    /* `.theia-icon` in core is sized and spaced for the browser menu bar logo. */
+    margin: 0;
 }
 
 .ad-logo {

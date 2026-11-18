@@ -1,0 +1,9 @@
+diff --git a/applications/electron/scripts/after-pack.js b/applications/electron/scripts/after-pack.js
+old mode 100755
+new mode 100644
+diff --git a/applications/electron/scripts/notarize.sh b/applications/electron/scripts/notarize.sh
+old mode 100755
+new mode 100644
+diff --git a/applications/electron/scripts/sign.sh b/applications/electron/scripts/sign.sh
+old mode 100755
+new mode 100644

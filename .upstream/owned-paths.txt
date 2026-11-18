@@ -7,7 +7,6 @@ applications/browser/tauri-esbuild-profile-audit.mjs
 applications/browser/tauri-profile.json
 applications/browser/tauri-src/
 docs/codex-runtime.md
-patches/@theia+terminal+1.72.1.patch
 theia-extensions/codex/
 theia-extensions/product/src/browser/ride-deferred-feature-loader.ts
 theia-extensions/product/src/browser/ride-native-chrome.ts
@@ -61,6 +60,7 @@ scripts/test/codex-warm-activation.test.mjs
 scripts/test/generate-codex-app-server-schema.test.mjs
 scripts/test/generate-packaged-smoke-plugin.test.mjs
 scripts/test/measure-tauri-startup.test.mjs
+scripts/test/parcel-watcher-loader.test.mjs
 scripts/test/run-tauri-packaged-smoke.test.mjs
 scripts/test/run-tauri-tests.test.js
 scripts/test/tauri-cli-launcher.test.mjs

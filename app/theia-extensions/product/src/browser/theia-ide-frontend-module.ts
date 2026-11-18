@@ -9,13 +9,15 @@
 
 import '../../src/browser/style/index.css';
 
-import { ApplicationShell, FrontendApplication } from '@theia/core/lib/browser';
+import { AIRegistryConfiguration } from '@theia/ai-registry/lib/common/ai-registry-configuration';
+import { ApplicationShell, FrontendApplication, WidgetFactory } from '@theia/core/lib/browser';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
 import { applyBranding } from './theia-ide-config';
 import { CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
 import { ContainerModule } from '@theia/core/shared/inversify';
+import { GettingStartedWidget } from '@theia/getting-started/lib/browser/getting-started-widget';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { MenuContribution, MenuModelRegistry } from '@theia/core/lib/common/menu';
 import { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
@@ -24,7 +26,9 @@ import { OpenerService } from '@theia/core/lib/browser/opener-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { HostedPluginSupport } from '@theia/plugin-ext/lib/hosted/browser/hosted-plugin';
 import { TheiaIDEAboutDialog } from './theia-ide-about-dialog';
+import { TheiaIDEAIRegistryConfiguration } from './theia-ide-ai-registry-configuration';
 import { TheiaIDEContribution } from './theia-ide-contribution';
+import { TheiaIDEGettingStartedWidget } from './theia-ide-getting-started-widget';
 import { bindRideOpenRequestContribution } from './ride-open-request-bindings';
 import { RideWorkbenchContribution } from './ride-workbench-contribution';
 import { bindRidePerformanceContribution } from './ride-performance-contribution';
@@ -38,6 +42,11 @@ import { bindRideTerminalFrontendContribution } from './ride-terminal-frontend-c
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     applyBranding();
 
+    bind(TheiaIDEGettingStartedWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(context => ({
+        id: GettingStartedWidget.ID,
+        createWidget: () => context.container.get<TheiaIDEGettingStartedWidget>(TheiaIDEGettingStartedWidget),
+    })).inSingletonScope();
     if (isBound(AboutDialog)) {
         rebind(AboutDialog).to(TheiaIDEAboutDialog).inSingletonScope();
     } else {
@@ -82,4 +91,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
         openerService: OpenerService,
         workspaceService: WorkspaceService
     });
+
+    if (isBound(AIRegistryConfiguration)) {
+        rebind(AIRegistryConfiguration).to(TheiaIDEAIRegistryConfiguration).inSingletonScope();
+    } else {
+        bind(AIRegistryConfiguration).to(TheiaIDEAIRegistryConfiguration).inSingletonScope();
+    }
 });

@@ -1,22 +1,22 @@
 {
   "private": true,
   "name": "theia-ide-product-ext",
-  "version": "1.72.100",
+  "version": "1.77.0-next-2026-10-13",
   "description": "Eclipse Theia IDE Product Branding",
   "dependencies": {
+    "@theia/ai-registry": "1.77.0-next.47",
+    "@theia/core": "1.77.0-next.47",
+    "@theia/getting-started": "1.77.0-next.47",
+    "@theia/vsx-registry": "1.77.0-next.47",
+    "@theia/workspace": "1.77.0-next.47",
+    "inversify": "^6.2.2",
     "@tauri-apps/api": "^2.1.0",
-    "@theia/ai-registry": "1.73.0-next.2",
-    "@theia/core": "1.73.0-next.2",
-    "@theia/editor": "1.73.0-next.2",
-    "@theia/filesystem": "1.73.0-next.2",
-    "@theia/getting-started": "1.73.0-next.2",
-    "@theia/plugin-ext": "1.73.0-next.2",
-    "@theia/scm": "1.73.0-next.2",
-    "@theia/search-in-workspace": "1.73.0-next.2",
-    "@theia/terminal": "1.73.0-next.2",
-    "@theia/vsx-registry": "1.73.0-next.2",
-    "@theia/workspace": "1.73.0-next.2",
-    "inversify": "^6.2.2"
+    "@theia/editor": "1.77.0-next.47",
+    "@theia/filesystem": "1.77.0-next.47",
+    "@theia/plugin-ext": "1.77.0-next.47",
+    "@theia/scm": "1.77.0-next.47",
+    "@theia/search-in-workspace": "1.77.0-next.47",
+    "@theia/terminal": "1.77.0-next.47"
   },
   "devDependencies": {
     "rimraf": "^2.7.1",
@@ -48,13 +48,13 @@
   "scripts": {
     "clean": "rimraf lib *.tsbuildinfo",
     "build": "tsc -b",
-    "test": "rimraf test/dist && tsc -p tsconfig.test.json && node --test test/dist/test/*.test.js",
     "lint": "eslint --ext js,jsx,ts,tsx src",
     "lint:fix": "eslint --ext js,jsx,ts,tsx src --fix",
     "update:theia": "ts-node ../../scripts/update-theia-version.ts",
-    "update:next": "ts-node ../../scripts/update-theia-version.ts next"
+    "update:next": "ts-node ../../scripts/update-theia-version.ts next",
+    "test": "rimraf test/dist && tsc -p tsconfig.test.json && node --test test/dist/test/*.test.js"
   },
   "peerDependencies": {
-    "react": "^18.3.1 || ^19.0.0"
+    "react": "^19.2.8"
   }
 }

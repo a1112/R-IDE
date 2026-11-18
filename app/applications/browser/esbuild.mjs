@@ -23,12 +23,13 @@ import {
     runTauriBuildContexts,
 } from './tauri-src/backend/esbuild-backend-deferred.mjs';
 import { createProfileMetadataPlugin } from './tauri-src/esbuild-metadata.mjs';
+import { patchParcelWatcherBundleSource } from './tauri-src/parcel-watcher-loader.mjs';
 import { createWindowsCaCertsFallbackPlugin } from './tauri-src/windows-ca-certs-fallback.mjs';
 
 import esbuild from 'esbuild';
 
-// The browser renderer and all React hooks must share the React 18 runtime.
-// Some workspace packages installed React 19 as a nested peer dependency.
+// The browser renderer and all React hooks must share the workspace React runtime.
+// Resolve nested peer copies through the same aliases.
 browserOptions.alias = {
     ...(browserOptions.alias ?? {}),
     react: path.resolve(__dirname, '../../node_modules/react'),
@@ -191,24 +192,17 @@ function patchBuiltRpcNotificationTarget() {
 }
 
 function patchBuiltParcelWatcherLoad() {
-    const backendBundle = path.join(__dirname, 'lib', 'backend', 'main.js');
-    if (!fs.existsSync(backendBundle)) {
-        return;
-    }
-
-    const source = fs.readFileSync(backendBundle, 'utf8');
-    const nativeWatcherPathExport = /(\b[\w$]+\.exports)\s*=\s*(["'])\.\/native\/watcher\.node\2/g;
-    const patched = source.replace(
-        nativeWatcherPathExport,
-        '$1=require("./native/watcher.node")'
-    );
-
-    if (patched === source && source.includes('./native/watcher.node')
-        && !source.includes('require("./native/watcher.node")')) {
-        throw new Error('Unable to patch the Parcel watcher native module loader.');
-    }
-    if (patched !== source) {
-        fs.writeFileSync(backendBundle, patched);
+    const backendDirectory = path.join(__dirname, 'lib', 'backend');
+    for (const bundleName of ['main.js', 'parcel-watcher.js']) {
+        const backendBundle = path.join(backendDirectory, bundleName);
+        if (!fs.existsSync(backendBundle)) {
+            continue;
+        }
+        const source = fs.readFileSync(backendBundle, 'utf8');
+        const patched = patchParcelWatcherBundleSource(source);
+        if (patched !== source) {
+            fs.writeFileSync(backendBundle, patched);
+        }
     }
 }
 

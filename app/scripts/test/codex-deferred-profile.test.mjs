@@ -57,7 +57,7 @@ test('minimal critical build keeps Codex feature code out of the initial bundle 
     };
     const dateFnsImporters = [
         path.join(browserDirectory, 'node_modules', '@theia', 'ai-chat-ui', 'lib', 'browser', 'chat-date-utils.js'),
-        path.join(browserDirectory, 'node_modules', '@theia', 'ai-ide', 'lib', 'browser', 'ai-configuration', 'token-usage-configuration-widget.js'),
+        path.join(browserDirectory, 'node_modules', '@theia', 'ai-ide', 'lib', 'browser', 'ai-configuration', 'categories', 'token-usage-configuration-category.js'),
     ];
     const relativeImport = file => {
         const nativeRelative = path.relative(directory, file);

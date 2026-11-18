@@ -215,7 +215,6 @@ test('declares the exact browser-root inventory for every feature group', () => 
   assert.deepEqual(groupRoots('preview-getting-started'), [
     '@theia/editor-preview',
     '@theia/getting-started',
-    '@theia/preview',
   ]);
   assert.deepEqual(groupRoots('secondary-window'), ['@theia/secondary-window']);
   assert.deepEqual(groupRoots('auxiliary'), [
@@ -263,7 +262,9 @@ test('removes string and prefix filtering while retaining build safety fixes', (
   assert.match(esbuildSource, /browserOptions\.metafile\s*=\s*true/);
   assert.match(esbuildSource, /nodeOptions\.metafile\s*=\s*true/);
   assert.match(esbuildSource, /patchBuiltParcelWatcherLoad/);
-  assert.match(esbuildSource, /native\/watcher\.node/);
+  assert.match(esbuildSource, /patchParcelWatcherBundleSource/);
+  const parcelLoaderSource = fs.readFileSync(path.join(browserDirectory, 'tauri-src', 'parcel-watcher-loader.mjs'), 'utf8');
+  assert.match(parcelLoaderSource, /native\/watcher\.node/);
 });
 
 test('removes obsolete Tauri lean switches from production scripts', () => {

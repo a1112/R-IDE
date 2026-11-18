@@ -35,21 +35,7 @@ const SCANOSS_BACKEND_DESCRIPTOR = Object.freeze({
     'tar',
     'tr46',
   ]),
-  exclusiveInputCount: 318,
-});
-
-test('repository Tauri profile declares the exact deferred Markdown preview descriptor', () => {
-  const appDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const profile = JSON.parse(fs.readFileSync(path.join(appDirectory, 'applications', 'browser', 'tauri-profile.json'), 'utf8'));
-  const preview = profile.featureGroups['preview-getting-started'];
-  assert.deepEqual(preview.deferredFrontendModules, [{
-    package: '@theia/preview',
-    module: '@theia/preview/lib/browser/preview-frontend-module',
-    proxy: 'tauri-src/preview-proxy-frontend-module.ts',
-    entry: 'tauri-src/preview-markdown-feature.ts',
-    action: 'markdown-preview',
-  }]);
-  assert.match(preview.deferBlockedReason, /markdown/i);
+  exclusiveInputCount: 281,
 });
 
 test('repository Tauri profile declares the exact deferred ScanOSS backend edge', () => {
@@ -379,14 +365,14 @@ test('verifies the attested ScanOSS backend feature inventory and rejects bounda
     delete fixture.records['backend-scanoss'].metafile.inputs[filler];
     delete fixture.records['backend-scanoss'].metafile.outputs[SCANOSS_BACKEND_DESCRIPTOR.output].inputs[filler];
     writeJson(path.join(fixture.browserDirectory, 'lib', 'metadata', 'backend-scanoss.json'), fixture.records['backend-scanoss']);
-    assert.throws(() => verifyTauriProfileInventory(fixture), /exclusive.*318|input count/i);
+    assert.throws(() => verifyTauriProfileInventory(fixture), /exclusive.*281|input count/i);
     fixture.records['backend-scanoss'].metafile.inputs[filler] = { bytes: 1, imports: [] };
     fixture.records['backend-scanoss'].metafile.outputs[SCANOSS_BACKEND_DESCRIPTOR.output].inputs[filler] = { bytesInOutput: 1 };
     backendMain.inputs[filler] = { bytesInOutput: 1 };
     fixture.records.backend.metafile.inputs[filler] = { bytes: 1, imports: [] };
     writeJson(path.join(fixture.browserDirectory, 'lib', 'metadata', 'backend.json'), fixture.records.backend);
     writeJson(path.join(fixture.browserDirectory, 'lib', 'metadata', 'backend-scanoss.json'), fixture.records['backend-scanoss']);
-    assert.throws(() => verifyTauriProfileInventory(fixture), /overlap|exclusive.*318/i);
+    assert.throws(() => verifyTauriProfileInventory(fixture), /overlap|exclusive.*281/i);
     delete backendMain.inputs[filler];
     delete fixture.records.backend.metafile.inputs[filler];
     writeJson(path.join(fixture.browserDirectory, 'lib', 'metadata', 'backend.json'), fixture.records.backend);
@@ -843,47 +829,36 @@ test('browser owns the exact installed date-fns bridge dependency and narrow exp
   }
 
   const lockfile = fs.readFileSync(path.join(appDirectory, 'yarn.lock'), 'utf8');
-  const lockEntry = lockfile.match(/^date-fns@4\.4\.0, date-fns@\^4\.1\.0, date-fns@\^4\.4\.0:\r?\n(?: {2}.*\r?\n)+/m)?.[0];
+  const lockEntry = lockfile.match(/^date-fns@4\.4\.0(?:,[^\r\n]+)?:\r?\n(?: {2}.*\r?\n)+/m)?.[0];
   assert.ok(lockEntry, 'yarn.lock must include the exact browser date-fns selector');
   assert.match(lockEntry, /^ {2}version "4\.4\.0"$/m);
   assert.match(lockEntry, /date-fns-4\.4\.0\.tgz#806539edf45c616b2b76b5f78b88c56ed3c7e036/);
   assert.match(lockEntry, /sha512-\+1UMbeh68lH1SegH83CGWwpb6OHHbpSgr3\+s5Eww5M4CAgswBpoWS0AjTOfEJ33HiYKz1hdj\/KTFprzXHmq\/6w==/);
 });
 
-test('date-fns importer audit uses the complete metafile and rejects property bypasses', async t => {
+test('date-fns importer audit accepts the current Theia graph and rejects new broad importers', async () => {
   const appDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const browserDirectory = path.join(appDirectory, 'applications', 'browser');
   const deferredBuild = await import('../../applications/browser/tauri-src/esbuild-deferred.mjs');
   assert.equal(typeof deferredBuild.auditDateFnsBridgeContract, 'function');
   const inputs = {
     'node_modules/@theia/ai-chat-ui/lib/browser/chat-date-utils.js': {
-      imports: [
-        { original: 'date-fns', path: 'tauri-src/date-fns-bridge.ts', kind: 'require-call' },
-        { original: 'date-fns/locale', path: 'tauri-src/date-fns-locales-bridge.ts', kind: 'require-call' },
-      ],
+      imports: [],
     },
-    'node_modules/@theia/ai-ide/lib/browser/ai-configuration/token-usage-configuration-widget.js': {
-      imports: [{ original: 'date-fns', path: 'tauri-src/date-fns-bridge.ts', kind: 'require-call' }],
+    'node_modules/@theia/ai-ide/lib/browser/ai-configuration/categories/token-usage-configuration-category.js': {
+      imports: [],
     },
   };
   assert.doesNotThrow(() => deferredBuild.auditDateFnsBridgeContract({ inputs }, browserDirectory));
 
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-date-fns-source-contract-'));
-  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
-  for (const input of Object.keys(inputs)) {
-    const source = fs.readFileSync(path.join(browserDirectory, input), 'utf8');
-    const destination = path.join(fixture, input);
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.writeFileSync(destination, source);
-  }
-  const chatSource = path.join(fixture, 'node_modules/@theia/ai-chat-ui/lib/browser/chat-date-utils.js');
-  fs.writeFileSync(
-    chatSource,
-    fs.readFileSync(chatSource, 'utf8').replace('date_fns_1.formatDistance', "date_fns_1['formatDistance']"),
-  );
+  const futureInput = 'node_modules/@theia/future/lib/browser/lazy-date.js';
+  const unexpected = structuredClone({ inputs });
+  unexpected.inputs[futureInput] = {
+    imports: [{ original: 'date-fns', path: 'tauri-src/date-fns-bridge.ts', kind: 'require-call' }],
+  };
   assert.throws(
-    () => deferredBuild.auditDateFnsBridgeContract({ inputs }, fixture),
-    /bracket notation.*formatDistance/i,
+    () => deferredBuild.auditDateFnsBridgeContract({ inputs: unexpected.inputs }, browserDirectory),
+    /unexpected date-fns importer.*@theia\/future.*date-fns/i,
   );
 });
 

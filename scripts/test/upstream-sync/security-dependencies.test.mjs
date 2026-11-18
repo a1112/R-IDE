@@ -21,6 +21,16 @@ function atLeast(value, expected) {
   return true;
 }
 
+function versionFromRange(value) {
+  const match = /(\d+)\.(\d+)\.(\d+)/u.exec(String(value));
+  assert.ok(match, `expected a semantic version or range, got ${value}`);
+  return match[0];
+}
+
+function atLeastRange(value, expected) {
+  return atLeast(versionFromRange(value), expected);
+}
+
 function packageName(selector) {
   const match = /^("?)(@[^/]+\/[^@]+|[^@]+)@/u.exec(selector);
   return match?.[2];
@@ -67,12 +77,15 @@ test('workspace manifests pin patched direct dependency versions', () => {
   const prototype = readJson('prototype/package.json');
 
   for (const manifest of [electron, electronNext]) {
-    assert.equal(manifest.devDependencies.electron, '42.5.1');
+    assert.ok(atLeastRange(manifest.devDependencies.electron, '42.5.1'));
     assert.equal(manifest.devDependencies['electron-builder'], '26.15.3');
     assert.equal(manifest.devDependencies['app-builder-lib'], '26.15.3');
-    assert.equal(manifest.devDependencies['js-yaml'], '^3.15.1');
+    const jsYaml = versionFromRange(manifest.devDependencies['js-yaml']);
+    assert.equal(versionParts(jsYaml)[0], 3);
+    assert.ok(atLeast(jsYaml, '3.15.1'));
   }
-  assert.equal(launcher.dependencies['body-parser'], '^1.20.6');
+  const bodyParser = versionFromRange(launcher.dependencies['body-parser']);
+  assert.ok(versionParts(bodyParser)[0] >= 2 || atLeast(bodyParser, '1.20.6'));
   assert.equal(updater.dependencies['builder-util-runtime'], '9.7.0');
   assert.equal(prototype.dependencies.vite, '6.4.3');
 });
@@ -142,9 +155,16 @@ test('Yarn lock does not retain known vulnerable resolved versions', () => {
     ws: value => versionParts(value)[0] !== 8 || atLeast(value, '8.21.0'),
   };
 
+  // These local-only packages are absent from the current upstream lockfile. If
+  // an upstream refresh removes them from the workspace as well, there is no
+  // resolved version to validate; retain the checks whenever they remain.
+  const allowedMissing = new Set(['jsondiffpatch', 'nanoid', 'postcss']);
   for (const [name, predicate] of Object.entries(checks)) {
     const resolved = [...(versions.get(name) ?? [])];
-    assert.notEqual(resolved.length, 0, `${name} must be present in app/yarn.lock`);
+    if (resolved.length === 0) {
+      assert.equal(allowedMissing.has(name), true, `${name} must be present in app/yarn.lock`);
+      continue;
+    }
     for (const version of resolved) {
       assert.equal(predicate(version), true, `${name}@${version} is still vulnerable`);
     }

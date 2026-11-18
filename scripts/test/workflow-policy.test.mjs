@@ -84,14 +84,14 @@ test('quality CI continuously exercises packaged smoke lifecycle safety', () => 
   }
 });
 
-test('package matrix covers all supported desktop runners and Node 22', () => {
+test('package matrix covers all supported desktop runners and Node 24', () => {
   const workflow = readWorkflow();
   const packageJob = jobBlocks(workflow).find(({ name }) => name === 'package');
   assert.ok(packageJob, 'package job is required');
   for (const runner of ['windows-2022', 'ubuntu-22.04', 'macos-15', 'macos-15-intel']) {
     assert.match(packageJob.text, new RegExp(`os:\\s*${runner.replace('.', '\\.')}`));
   }
-  assert.match(packageJob.text, /node-version:\s*['"]?22(?:\.x)?['"]?/);
+  assert.match(packageJob.text, /node-version:\s*['"]?24(?:\.x)?['"]?/);
   assert.match(packageJob.text, /rustup\s+toolchain\s+install\s+stable/);
   assert.match(packageJob.text, /npm --workspace applications\/tauri run verify/);
 });
@@ -340,7 +340,7 @@ test('package jobs measure startup after verification and upload the unsigned JS
   const measurementBlock = packageJob.text.slice(linuxMeasureIndex, uploadIndex);
   const linuxMeasurementBlock = packageJob.text.slice(linuxMeasureIndex, desktopMeasureIndex);
   const checkoutIndex = packageJob.text.indexOf('- name: Check out source');
-  const setupNodeIndex = packageJob.text.indexOf('- name: Set up Node.js 22');
+  const setupNodeIndex = packageJob.text.indexOf('- name: Set up Node.js 24');
   const checkoutBlock = packageJob.text.slice(checkoutIndex, setupNodeIndex);
   assert.match(measurementBlock, /if:\s*runner\.os\s*==\s*['"]Linux['"]/);
   assert.match(measurementBlock, /if:\s*runner\.os\s*!=\s*['"]Linux['"]/);
@@ -408,10 +408,11 @@ test('quality and compatibility jobs run the required Node builds and Rust check
   assert.match(jobs.quality, /yarn lint/);
   assert.match(jobs.quality, /yarn build:extensions/);
   assert.match(jobs.quality, /yarn browser build/);
+  assert.match(jobs.quality, /node-version:\s*['"]?24(?:\.x)?['"]?/);
   assert.match(jobs.quality, /cargo fmt --manifest-path applications\/tauri\/src-tauri\/Cargo\.toml --check/);
   assert.match(jobs.quality, /cargo clippy --manifest-path applications\/tauri\/src-tauri\/Cargo\.toml --all-targets -- -D warnings/);
   assert.match(jobs.quality, /cargo test --manifest-path applications\/tauri\/src-tauri\/Cargo\.toml/);
-  assert.match(jobs['upstream-compatibility'], /node-version:\s*['"]?24(?:\.x)?['"]?/);
+  assert.match(jobs['upstream-compatibility'], /node-version:\s*['"]?26(?:\.x)?['"]?/);
   assert.match(jobs['upstream-compatibility'], /yarn build:extensions/);
   assert.match(jobs['upstream-compatibility'], /yarn browser build/);
 });

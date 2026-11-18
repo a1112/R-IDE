@@ -1,6 +1,14 @@
 # Upstream synchronization and CI operations
 
-This repository reconstructs `app/` from the pinned Eclipse Theia IDE snapshot in `.upstream/source.json`. The current baseline is `208ea0ec23bc738801d57c890bf21cd278f77896`. The reconstruction is deliberately transactional: a temporary checkout is cloned, R-IDE-owned paths are restored, source patches are replayed, and only a verified tree is moved into `app/`.
+This repository reconstructs `app/` from the pinned Eclipse Theia IDE snapshot in `.upstream/source.json`. The current baseline is `87c15b61f49824a5cf661a31be825f20c9c1a73d`. The reconstruction is deliberately transactional: a temporary checkout is cloned, R-IDE-owned paths are restored, source patches are replayed, and only a verified tree is moved into `app/`.
+
+## Current upstream compatibility
+
+The pinned snapshot uses Theia `1.77.0-next.47`, React 19, and Node.js 24 or newer. R-IDE retains its Tauri and Codex product package versions separately from the upstream workspace version.
+
+The deprecated `@theia/preview` and `@theia/ai-vercel-ai` packages are no longer installed. Markdown preview uses the bundled VS Code Markdown extensions. The critical desktop profile explicitly includes `@theia/mini-browser` and `@theia/terminal-manager`, preserving services that the previous profile reached through transitive dependencies.
+
+The ScanOSS deferred backend contract was remeasured against the complete Theia 1.77 build metadata: 281 exclusive inputs, with the real implementation absent from backend main and all seven declared runtime packages retained. The exact alias, output hash, input inventory, and dependency checks remain enforced.
 
 ## Local checks
 
@@ -76,8 +84,8 @@ When adding or removing ownership, run the full upstream test suite and inspect 
 
 `.github/workflows/ci.yml` has least-privilege read permissions, concurrency cancellation, and explicit timeouts:
 
-- `quality` runs synchronization/workflow policy tests, Yarn install, lint, extension/browser builds, and Rust fmt, clippy, and tests on Node 22.
-- `upstream-compatibility` repeats the extension/browser build on Node 24.
+- `quality` runs synchronization/workflow policy tests, Yarn install, lint, extension/browser builds, and Rust fmt, clippy, and tests on Node 24.
+- `upstream-compatibility` repeats the extension/browser build on Node 26.
 - `package` builds and verifies unsigned Tauri bundles on Windows 2022 x64, Ubuntu 22.04 x64, macOS 15 arm64, and macOS 15 Intel x64.
 
 Package artifacts are named `tauri-<platform>-<arch>` and come from:

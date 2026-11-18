@@ -53,7 +53,7 @@ test('upstream write job uses the narrow write permissions and skips pull reques
 test('upstream-controlled build steps cannot access a write token', () => {
   const sync = jobBlock(readWorkflow(), 'sync');
   const checkoutStart = sync.indexOf('- name: Check out full history');
-  const checkoutEnd = sync.indexOf('- name: Set up Node.js 22', checkoutStart);
+  const checkoutEnd = sync.indexOf('- name: Set up Node.js 24', checkoutStart);
   assert.ok(checkoutStart >= 0 && checkoutEnd > checkoutStart, 'expected checkout and Node setup steps');
   assert.match(sync.slice(checkoutStart, checkoutEnd), /persist-credentials:\s*false/);
 

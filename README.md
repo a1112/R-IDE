@@ -11,6 +11,8 @@ This repository keeps the main application under `app/`.
 
 ## Common Commands
 
+The main application requires Node.js 24 or newer and Yarn 1.x.
+
 Run main application commands from `app/`:
 
 ```sh
@@ -49,6 +51,6 @@ See [docs/upstream-sync.md](docs/upstream-sync.md) for the ownership rules, CI j
 
 ## CI and release boundaries
 
-`CI` runs on pushes, pull requests, and manual dispatch. It has separate quality, Node 24 compatibility, and unsigned Tauri package jobs. The package matrix covers Windows 2022, Ubuntu 22.04, macOS 15 arm64, and macOS 15 Intel; bundles are uploaded from `app/applications/tauri/src-tauri/target/release/bundle/`.
+`CI` runs on pushes, pull requests, and manual dispatch. It has separate quality, Node 26 compatibility, and unsigned Tauri package jobs. The package matrix covers Windows 2022, Ubuntu 22.04, macOS 15 arm64, and macOS 15 Intel; bundles are uploaded from `app/applications/tauri/src-tauri/target/release/bundle/`.
 
 The weekly upstream workflow opens a review pull request from `automation/upstream-sync`; it never merges or enables auto-merge. Signing and release publication are intentionally separate workflows and are not performed by CI.

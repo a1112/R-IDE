@@ -35,10 +35,10 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
-          node-version: 22
+          node-version: 24
       - name: Cache JavaScript and Rust dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -59,6 +59,7 @@ jobs:
           scripts/test/appimage-integration.test.mjs
           app/scripts/test/codex-package-wiring.test.mjs
           app/scripts/test/tauri-permissions.test.mjs
+          app/scripts/test/parcel-watcher-loader.test.mjs
           app/scripts/test/generate-packaged-smoke-plugin.test.mjs
           app/scripts/test/measure-tauri-startup.test.mjs
           app/scripts/test/run-tauri-packaged-smoke.test.mjs
@@ -122,16 +123,16 @@ jobs:
           cargo test --manifest-path applications/tauri/src-tauri/Cargo.toml
 
   upstream-compatibility:
-    name: Upstream compatibility (Node 24)
+    name: Upstream compatibility (Node 26)
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-      - name: Set up Node.js 24
+      - name: Set up Node.js 26
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
-          node-version: 24
+          node-version: 26
       - name: Cache JavaScript dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -179,10 +180,10 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
-          node-version: 22
+          node-version: 24
       - name: Cache JavaScript and Rust dependencies
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
         with:

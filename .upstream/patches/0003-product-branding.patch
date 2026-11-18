@@ -1,55 +1,38 @@
 diff --git a/theia-extensions/product/package.json b/theia-extensions/product/package.json
-index a4e00d2..ca68db6 100644
+index ef8ab9f..2245440 100644
 --- a/theia-extensions/product/package.json
 +++ b/theia-extensions/product/package.json
-@@ -1,14 +1,21 @@
- {
-   "private": true,
-   "name": "theia-ide-product-ext",
--  "version": "1.74.0",
-+  "version": "1.72.100",
-   "description": "Eclipse Theia IDE Product Branding",
-   "dependencies": {
--    "@theia/ai-registry": "1.74.0",
--    "@theia/core": "1.74.0",
--    "@theia/getting-started": "1.74.0",
--    "@theia/vsx-registry": "1.74.0",
--    "@theia/workspace": "1.74.0",
+@@ -9,7 +9,14 @@
+     "@theia/getting-started": "1.77.0-next.47",
+     "@theia/vsx-registry": "1.77.0-next.47",
+     "@theia/workspace": "1.77.0-next.47",
+-    "inversify": "^6.2.2"
++    "inversify": "^6.2.2",
 +    "@tauri-apps/api": "^2.1.0",
-+    "@theia/ai-registry": "1.73.0-next.2",
-+    "@theia/core": "1.73.0-next.2",
-+    "@theia/editor": "1.73.0-next.2",
-+    "@theia/filesystem": "1.73.0-next.2",
-+    "@theia/getting-started": "1.73.0-next.2",
-+    "@theia/plugin-ext": "1.73.0-next.2",
-+    "@theia/scm": "1.73.0-next.2",
-+    "@theia/search-in-workspace": "1.73.0-next.2",
-+    "@theia/terminal": "1.73.0-next.2",
-+    "@theia/vsx-registry": "1.73.0-next.2",
-+    "@theia/workspace": "1.73.0-next.2",
-     "inversify": "^6.2.2"
++    "@theia/editor": "1.77.0-next.47",
++    "@theia/filesystem": "1.77.0-next.47",
++    "@theia/plugin-ext": "1.77.0-next.47",
++    "@theia/scm": "1.77.0-next.47",
++    "@theia/search-in-workspace": "1.77.0-next.47",
++    "@theia/terminal": "1.77.0-next.47"
    },
    "devDependencies": {
-@@ -41,12 +48,13 @@
-   "scripts": {
-     "clean": "rimraf lib *.tsbuildinfo",
-     "build": "tsc -b",
-+    "test": "rimraf test/dist && tsc -p tsconfig.test.json && node --test test/dist/test/*.test.js",
+     "rimraf": "^2.7.1",
+@@ -44,7 +51,8 @@
      "lint": "eslint --ext js,jsx,ts,tsx src",
      "lint:fix": "eslint --ext js,jsx,ts,tsx src --fix",
      "update:theia": "ts-node ../../scripts/update-theia-version.ts",
-     "update:next": "ts-node ../../scripts/update-theia-version.ts next"
+-    "update:next": "ts-node ../../scripts/update-theia-version.ts next"
++    "update:next": "ts-node ../../scripts/update-theia-version.ts next",
++    "test": "rimraf test/dist && tsc -p tsconfig.test.json && node --test test/dist/test/*.test.js"
    },
    "peerDependencies": {
--    "react": "^18.3.1"
-+    "react": "^18.3.1 || ^19.0.0"
-   }
- }
+     "react": "^19.2.8"
 diff --git a/theia-extensions/product/src/browser/style/index.css b/theia-extensions/product/src/browser/style/index.css
-index e5373f6..e368092 100644
+index 75309d1..17716ef 100644
 --- a/theia-extensions/product/src/browser/style/index.css
 +++ b/theia-extensions/product/src/browser/style/index.css
-@@ -82,4 +82,1522 @@ ul.theia-aboutExtensions {
+@@ -173,4 +173,1522 @@ ul.theia-aboutExtensions {
      list-style-type: none;
      padding: 0;
      margin-left: 10px;
@@ -1575,62 +1558,30 @@ index e5373f6..e368092 100644
 +    border-right: 1px solid var(--ride-glass-border) !important;
 +}
 diff --git a/theia-extensions/product/src/browser/theia-ide-about-dialog.tsx b/theia-extensions/product/src/browser/theia-ide-about-dialog.tsx
-index 388697a..dec36d4 100644
+index 773abf3..bf9ed73 100644
 --- a/theia-extensions/product/src/browser/theia-ide-about-dialog.tsx
 +++ b/theia-extensions/product/src/browser/theia-ide-about-dialog.tsx
-@@ -11,30 +11,19 @@ import * as React from 'react';
- import { AboutDialog, AboutDialogProps, ABOUT_CONTENT_CLASS } from '@theia/core/lib/browser/about-dialog';
- import { injectable, inject } from '@theia/core/shared/inversify';
- import { renderDocumentation, renderDownloads, renderProductName, renderSourceCode, renderSupport, renderTickets, renderWhatIs } from './branding-util';
--import { VSXEnvironment } from '@theia/vsx-registry/lib/common/vsx-environment';
- import { WindowService } from '@theia/core/lib/browser/window/window-service';
- @injectable()
- export class TheiaIDEAboutDialog extends AboutDialog {
- 
--    @inject(VSXEnvironment)
--    protected readonly environment: VSXEnvironment;
--
-     @inject(WindowService)
-     protected readonly windowService: WindowService;
- 
--    protected vscodeApiVersion: string;
--
-     constructor(
-         @inject(AboutDialogProps) protected readonly props: AboutDialogProps
-     ) {
-         super(props);
-     }
- 
--    protected async doInit(): Promise<void> {
--        this.vscodeApiVersion = await this.environment.getVscodeApiVersion();
--        super.doInit();
--    }
--
-     protected render(): React.ReactNode {
-         return <div className={ABOUT_CONTENT_CLASS}>
-             {this.renderContent()}
-@@ -96,10 +85,6 @@ export class TheiaIDEAboutDialog extends AboutDialog {
-             <p className='gs-sub-header' >
-                 {this.applicationInfo ? 'Version ' + this.applicationInfo.version : '-'}
-             </p>
--
--            <p className='gs-sub-header' >
--                {'VS Code API Version: ' + this.vscodeApiVersion}
--            </p>
+@@ -50,9 +50,7 @@ export class TheiaIDEAboutDialog extends AboutDialog {
+             </div>
+             {this.renderTitle()}
+             <hr className='gs-hr' />
+-            {renderBrandingSections({
+-                windowService: this.windowService
+-            })}
++            {renderBrandingSections({ windowService: this.windowService })}
          </div>;
+ 
      }
- }
 diff --git a/theia-extensions/product/src/browser/theia-ide-frontend-module.ts b/theia-extensions/product/src/browser/theia-ide-frontend-module.ts
-index d3c3ed3..20bd124 100644
+index d3c3ed3..7be3b76 100644
 --- a/theia-extensions/product/src/browser/theia-ide-frontend-module.ts
 +++ b/theia-extensions/product/src/browser/theia-ide-frontend-module.ts
-@@ -9,41 +9,77 @@
- 
+@@ -10,17 +10,34 @@
  import '../../src/browser/style/index.css';
  
--import { AIRegistryConfiguration } from '@theia/ai-registry/lib/common/ai-registry-configuration';
+ import { AIRegistryConfiguration } from '@theia/ai-registry/lib/common/ai-registry-configuration';
 -import { WidgetFactory } from '@theia/core/lib/browser';
-+import { ApplicationShell, FrontendApplication } from '@theia/core/lib/browser';
++import { ApplicationShell, FrontendApplication, WidgetFactory } from '@theia/core/lib/browser';
 +import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 +import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
  import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
@@ -1638,7 +1589,7 @@ index d3c3ed3..20bd124 100644
 -import { CommandContribution } from '@theia/core/lib/common/command';
 +import { CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
  import { ContainerModule } from '@theia/core/shared/inversify';
--import { GettingStartedWidget } from '@theia/getting-started/lib/browser/getting-started-widget';
+ import { GettingStartedWidget } from '@theia/getting-started/lib/browser/getting-started-widget';
 -import { MenuContribution } from '@theia/core/lib/common/menu';
 +import { MessageService } from '@theia/core/lib/common/message-service';
 +import { MenuContribution, MenuModelRegistry } from '@theia/core/lib/common/menu';
@@ -1648,9 +1599,9 @@ index d3c3ed3..20bd124 100644
 +import { WorkspaceService } from '@theia/workspace/lib/browser';
 +import { HostedPluginSupport } from '@theia/plugin-ext/lib/hosted/browser/hosted-plugin';
  import { TheiaIDEAboutDialog } from './theia-ide-about-dialog';
--import { TheiaIDEAIRegistryConfiguration } from './theia-ide-ai-registry-configuration';
+ import { TheiaIDEAIRegistryConfiguration } from './theia-ide-ai-registry-configuration';
  import { TheiaIDEContribution } from './theia-ide-contribution';
--import { TheiaIDEGettingStartedWidget } from './theia-ide-getting-started-widget';
+ import { TheiaIDEGettingStartedWidget } from './theia-ide-getting-started-widget';
 +import { bindRideOpenRequestContribution } from './ride-open-request-bindings';
 +import { RideWorkbenchContribution } from './ride-workbench-contribution';
 +import { bindRidePerformanceContribution } from './ride-performance-contribution';
@@ -1663,15 +1614,7 @@ index d3c3ed3..20bd124 100644
  
  export default new ContainerModule((bind, _unbind, isBound, rebind) => {
      applyBranding();
- 
--    bind(TheiaIDEGettingStartedWidget).toSelf();
--    bind(WidgetFactory).toDynamicValue(context => ({
--        id: GettingStartedWidget.ID,
--        createWidget: () => context.container.get<TheiaIDEGettingStartedWidget>(TheiaIDEGettingStartedWidget),
--    })).inSingletonScope();
-     if (isBound(AboutDialog)) {
-         rebind(AboutDialog).to(TheiaIDEAboutDialog).inSingletonScope();
-     } else {
+@@ -36,11 +53,45 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
          bind(AboutDialog).to(TheiaIDEAboutDialog).inSingletonScope();
      }
  
@@ -1682,11 +1625,6 @@ index d3c3ed3..20bd124 100644
          bind(serviceIdentifier).toService(TheiaIDEContribution)
      );
  
--    if (isBound(AIRegistryConfiguration)) {
--        rebind(AIRegistryConfiguration).to(TheiaIDEAIRegistryConfiguration).inSingletonScope();
--    } else {
--        bind(AIRegistryConfiguration).to(TheiaIDEAIRegistryConfiguration).inSingletonScope();
--    }
 +    bind(RideWorkbenchContribution).toSelf().inSingletonScope();
 +    bind(FrontendApplicationContribution).toService(RideWorkbenchContribution);
 +    bind(CommandContribution).toService(RideWorkbenchContribution);
@@ -1718,4 +1656,7 @@ index d3c3ed3..20bd124 100644
 +        openerService: OpenerService,
 +        workspaceService: WorkspaceService
 +    });
- });
++
+     if (isBound(AIRegistryConfiguration)) {
+         rebind(AIRegistryConfiguration).to(TheiaIDEAIRegistryConfiguration).inSingletonScope();
+     } else {

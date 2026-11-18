@@ -38,10 +38,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Resolve and validate target commit
         id: target
@@ -76,7 +76,7 @@ jobs:
           yarn --frozen-lockfile --network-timeout 100000
           yarn build:extensions
           yarn browser build
-          node --test ../scripts/test/upstream-sync/*.test.mjs
+          node --test ../scripts/test/upstream-sync/*.test.mjs scripts/test/parcel-watcher-loader.test.mjs
 
       - name: Render pull request body
         run: node scripts/render-upstream-pr.mjs --report upstream-sync-report.json --output upstream-sync-pr.md --mode pr

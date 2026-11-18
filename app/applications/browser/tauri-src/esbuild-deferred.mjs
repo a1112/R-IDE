@@ -14,15 +14,11 @@ const TAURI_CRITICAL_FRONTEND_ALIASES = [{
     replacement: 'tauri-src/date-fns-locales-bridge.ts',
     source: 'built-in date-fns locale bridge',
 }];
-const DATE_FNS_IMPORT_CONTRACT = {
-    '@theia/ai-chat-ui/lib/browser/chat-date-utils.js': {
-        'date-fns': ['formatDistance'],
-        'date-fns/locale': ['enUS', 'nls.locale'],
-    },
-    '@theia/ai-ide/lib/browser/ai-configuration/token-usage-configuration-widget.js': {
-        'date-fns': ['formatDistanceToNow'],
-    },
-};
+// Theia 1.77 replaced its previous date-fns consumers with Intl.RelativeTimeFormat
+// and removed the token-usage configuration widget. Keep this allowlist empty so
+// any new broad date-fns importer fails the critical build until its narrow bridge
+// contract is reviewed explicitly.
+const DATE_FNS_IMPORT_CONTRACT = {};
 const DATE_FNS_BROAD_REQUESTS = new Set(['date-fns', 'date-fns/locale']);
 
 function normalizeBuildPath(value) {
