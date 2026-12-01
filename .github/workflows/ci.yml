@@ -75,6 +75,8 @@ jobs:
       - name: Lint and build browser compatibility targets
         working-directory: app
         run: |
+          node --test ../scripts/test/react-browser-bundling.test.mjs
+          node --test --test-name-pattern='a generated Tauri profile bundles one browser React runtime' scripts/test/tauri-frontend-profile.test.mjs
           npm --workspace theia-ide-codex-ext test
           npm --workspace theia-extensions/product test
           yarn lint

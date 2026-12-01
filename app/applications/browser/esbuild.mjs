@@ -8,7 +8,7 @@ import { nodeOptions } from './gen-esbuild.node.mjs';
 import { copy } from 'esbuild-plugin-copy';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createTheiaModuleDedupePlugin, resolveBrowserReactAliases } from './ride-esbuild-dedupe.mjs';
+import { browserReactAliases, createTheiaModuleDedupePlugin } from './ride-esbuild-dedupe.mjs';
 import {
     buildAllowedTheiaPackageSet,
     createTauriProfileAuditPlugin,
@@ -28,12 +28,8 @@ import { createWindowsCaCertsFallbackPlugin } from './tauri-src/windows-ca-certs
 
 import esbuild from 'esbuild';
 
-// Use one React runtime for the renderer and its hooks, including when this
-// file runs from a generated profile nested inside the browser workspace.
-browserOptions.alias = {
-    ...(browserOptions.alias ?? {}),
-    ...resolveBrowserReactAliases(__dirname),
-};
+browserOptions.absWorkingDir = __dirname;
+browserOptions.alias = { ...browserOptions.alias, ...browserReactAliases };
 
 const profileManifest = await loadTauriProfileManifest(__dirname);
 if (profileManifest) {

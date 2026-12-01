@@ -2,15 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
-const THEIA_PACKAGE_PREFIX = '@theia/';
+// Bare aliases resolve from absWorkingDir while preserving browser exports.
+export const browserReactAliases = { react: 'react', 'react-dom': 'react-dom' };
 
-export function resolveBrowserReactAliases(applicationRoot) {
-  const browserRequire = createRequire(path.join(applicationRoot, 'package.json'));
-  return {
-    react: path.dirname(browserRequire.resolve('react/package.json')),
-    'react-dom': path.dirname(browserRequire.resolve('react-dom/package.json')),
-  };
-}
+const THEIA_PACKAGE_PREFIX = '@theia/';
 
 function logicalResolvedPackagePath(applicationRoot, request, resolvedPath) {
     const normalizedRequest = request.replaceAll(/\/{2,}/g, '/');

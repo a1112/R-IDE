@@ -1,10 +1,12 @@
 # Upstream synchronization and CI operations
 
-This repository reconstructs `app/` from the pinned Eclipse Theia IDE snapshot in `.upstream/source.json`. The current baseline is `87c15b61f49824a5cf661a31be825f20c9c1a73d`. The reconstruction is deliberately transactional: a temporary checkout is cloned, R-IDE-owned paths are restored, source patches are replayed, and only a verified tree is moved into `app/`.
+This repository reconstructs `app/` from the pinned Eclipse Theia IDE snapshot in `.upstream/source.json`. The current baseline is `b70483a4c407b89919b8683468357a00c6de6752`. The reconstruction is deliberately transactional: a temporary checkout is cloned, R-IDE-owned paths are restored, source patches are replayed, and only a verified tree is moved into `app/`.
 
 ## Current upstream compatibility
 
 The pinned snapshot uses Theia `1.77.0-next.47`, React 19, and Node.js 24 or newer. R-IDE retains its Tauri and Codex product package versions separately from the upstream workspace version.
+
+The baseline includes upstream fixes for local Theia dependency linking and Linux preview retries, along with Electron 44.9.1. The patch stack also carries the upstream AppImage desktop-entry escaping fix from commit `2db26f3162e722bb6cbd530c5c7ae459f9bdbf2e`.
 
 The deprecated `@theia/preview` and `@theia/ai-vercel-ai` packages are no longer installed. Markdown preview uses the bundled VS Code Markdown extensions. The critical desktop profile explicitly includes `@theia/mini-browser` and `@theia/terminal-manager`, preserving services that the previous profile reached through transitive dependencies.
 

@@ -3,8 +3,8 @@
 
 ## 上游仓库 (Upstream Repository)
 - 仓库: https://github.com/eclipse-theia/theia-ide.git
-- 上游 master 分支 commit: 87c15b61f49824a5cf661a31be825f20c9c1a73d
-- 上游 master 最新提交信息: chore: build native modules with Clang in the builder image
+- 上游 master 分支 commit: b70483a4c407b89919b8683468357a00c6de6752
+- 固定提交信息: fix: link transitive Theia dependencies in local builds
 
 ## R-IDE 的 Tauri 修改 (Our Modifications)
 - 分支: feat/tauri-desktop
@@ -32,6 +32,7 @@ git checkout 208ea0ec23bc738801d57c890bf21cd278f77896
 - `.upstream/patches/0002-browser-tauri-backend.patch`：Browser/Tauri 后端构建调整。
 - `.upstream/patches/0003-product-branding.patch`：R-IDE 产品品牌与工作台 UI 调整。
 - `.upstream/patches/0004-lockfile.patch`：`yarn.lock` 依赖锁定差异。
+- `.upstream/patches/0005-appimage-desktop-entry.patch`：回移上游 `2db26f3162e722bb6cbd530c5c7ae459f9bdbf2e` 的 AppImage 路径转义及测试。
 - `node scripts/sync-upstream.mjs check --json` 在 CI 中验证 pinned upstream、owned 路径及当前 patch stack 可重放且无 drift。
-- `0006-main-merge.patch` 保留解压安全补丁；`0008-remaining-customizations.patch` 记录本地脚本权限。原 `0005`、`0007` 的依赖调整已由新版上游覆盖，不再需要补丁。
+- `0006-main-merge.patch` 保留解压安全补丁；`0008-remaining-customizations.patch` 记录本地脚本权限。原 `0007` 的依赖调整已由新版上游覆盖。
 - `scripts/test/upstream-sync/real-tree.test.mjs` 默认按 `source.json` clone 并 checkout pinned commit；本地可设置 `RIDE_PINNED_UPSTREAM` 指向同一 commit 的只读 checkout，路径不存在或 commit 不匹配会 fail-fast，绝不跳过测试。

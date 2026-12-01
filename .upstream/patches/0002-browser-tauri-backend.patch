@@ -1,8 +1,8 @@
 diff --git a/applications/browser/esbuild.mjs b/applications/browser/esbuild.mjs
-index 29de656..488e9f1 100644
+index 29de656..9e83ac5 100644
 --- a/applications/browser/esbuild.mjs
 +++ b/applications/browser/esbuild.mjs
-@@ -1,16 +1,232 @@
+@@ -1,16 +1,228 @@
  /**
 - * This file can be edited to adjust the ESBuild build process.
 - * To reset, delete this file and rerun theia build again.
@@ -15,7 +15,7 @@ index 29de656..488e9f1 100644
  import { copy } from 'esbuild-plugin-copy';
  import fs from 'node:fs';
  import path from 'node:path';
-+import { createTheiaModuleDedupePlugin, resolveBrowserReactAliases } from './ride-esbuild-dedupe.mjs';
++import { browserReactAliases, createTheiaModuleDedupePlugin } from './ride-esbuild-dedupe.mjs';
 +import {
 +    buildAllowedTheiaPackageSet,
 +    createTauriProfileAuditPlugin,
@@ -36,12 +36,8 @@ index 29de656..488e9f1 100644
  import esbuild from 'esbuild';
  
 -// serve favicon from root and inject link tag into index.html
-+// Use one React runtime for the renderer and its hooks, including when this
-+// file runs from a generated profile nested inside the browser workspace.
-+browserOptions.alias = {
-+    ...(browserOptions.alias ?? {}),
-+    ...resolveBrowserReactAliases(__dirname),
-+};
++browserOptions.absWorkingDir = __dirname;
++browserOptions.alias = { ...browserOptions.alias, ...browserReactAliases };
 +
 +const profileManifest = await loadTauriProfileManifest(__dirname);
 +if (profileManifest) {
@@ -238,7 +234,7 @@ index 29de656..488e9f1 100644
  browserOptions.plugins.push(
      copy({
          assets: [{
-@@ -35,22 +251,46 @@ browserOptions.plugins.push(
+@@ -35,22 +247,46 @@ browserOptions.plugins.push(
      }
  );
  

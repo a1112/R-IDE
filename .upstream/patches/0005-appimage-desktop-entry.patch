@@ -1,0 +1,81 @@
+diff --git a/applications/electron/test/launcher-desktopfile.spec.js b/applications/electron/test/launcher-desktopfile.spec.js
+new file mode 100644
+index 0000000..09f2a00
+--- /dev/null
++++ b/applications/electron/test/launcher-desktopfile.spec.js
+@@ -0,0 +1,33 @@
++require('reflect-metadata');
++const assert = require('node:assert/strict');
++const { TheiaDesktopFileServiceEndpoint } = require('theia-ide-launcher-ext/lib/node/desktopfile-endpoint');
++
++const execLine = contents => contents.split('\n').find(line => line.startsWith('Exec='));
++
++describe('Launcher desktop file', function () {
++
++    const endpoint = new TheiaDesktopFileServiceEndpoint();
++    const imagePath = '/home/user/.local/share/applications/theia-ide-electron-app.png';
++
++    it('keeps a plain AppImage path unquoted', function () {
++        const appImage = '/home/user/Applications/TheiaIDE.AppImage';
++        assert.equal(execLine(endpoint.getDesktopFileContents('Theia IDE', appImage, imagePath)),
++            'Exec=/home/user/Applications/TheiaIDE.AppImage %U');
++        assert.equal(execLine(endpoint.getDesktopURLFileContents('Theia IDE', appImage, imagePath, 'theia')),
++            'Exec=/home/user/Applications/TheiaIDE.AppImage --open-url %U');
++    });
++
++    it('quotes an AppImage path that contains spaces or parentheses', function () {
++        const appImage = '/home/user/My Apps/TheiaIDE (1).AppImage';
++        assert.equal(execLine(endpoint.getDesktopFileContents('Theia IDE', appImage, imagePath)),
++            'Exec="/home/user/My Apps/TheiaIDE (1).AppImage" %U');
++        assert.equal(execLine(endpoint.getDesktopURLFileContents('Theia IDE', appImage, imagePath, 'theia')),
++            'Exec="/home/user/My Apps/TheiaIDE (1).AppImage" --open-url %U');
++    });
++
++    it('escapes quotes, dollar signs, backslashes and percent signs in the AppImage path', function () {
++        const appImage = '/opt/a "b" $c\\d 100%.AppImage';
++        assert.equal(execLine(endpoint.getDesktopFileContents('Theia IDE', appImage, imagePath)),
++            'Exec="/opt/a \\\\"b\\\\" \\\\$c\\\\\\\\d 100%%.AppImage" %U');
++    });
++});
+diff --git a/theia-extensions/launcher/src/node/desktopfile-endpoint.ts b/theia-extensions/launcher/src/node/desktopfile-endpoint.ts
+index e67674f..df7e974 100644
+--- a/theia-extensions/launcher/src/node/desktopfile-endpoint.ts
++++ b/theia-extensions/launcher/src/node/desktopfile-endpoint.ts
+@@ -155,7 +155,7 @@ export class TheiaDesktopFileServiceEndpoint implements BackendApplicationContri
+         return `[Desktop Entry]
+ Name=${applicationName}
+ GenericName=Integrated Development Environment
+-Exec=${appImagePath} %U
++Exec=${this.toExecArgument(appImagePath)} %U
+ Terminal=false
+ Type=Application
+ Icon=${imagePath}
+@@ -168,7 +168,7 @@ Categories=Development;IDE;`;
+         return `[Desktop Entry]
+ Name=${applicationName} - URL Handler
+ GenericName=Integrated Development Environment
+-Exec=${appImagePath} --open-url %U
++Exec=${this.toExecArgument(appImagePath)} --open-url %U
+ Terminal=false
+ Type=Application
+ NoDisplay=true
+@@ -178,6 +178,19 @@ Comment=IDE for cloud and desktop
+ Categories=Development;IDE;`;
+     }
+ 
++    // Desktop Entry Specification, "The Exec key": an argument that contains a reserved
++    // character (e.g. a space or parenthesis in the AppImage path) must be double-quoted,
++    // with `"`, `` ` ``, `$` and `\` escaped inside the quotes, and a literal `%` must be
++    // written as `%%`. String-value escaping applies on top, so each backslash is doubled.
++    protected toExecArgument(arg: string): string {
++        const escaped = arg.replace(/%/g, '%%');
++        if (!/[\s"'\\><~|&;$*?#()`]/.test(escaped)) {
++            return escaped;
++        }
++        const quoted = '"' + escaped.replace(/(["`$\\])/g, '\\$1') + '"';
++        return quoted.replace(/\\/g, '\\\\');
++    }
++
+     protected getAppId(applicationName: string): string {
+         return applicationName.toLowerCase().replace(/\s+/g, '-');
+     }
