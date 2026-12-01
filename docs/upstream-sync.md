@@ -8,9 +8,11 @@ The pinned snapshot uses Theia `1.77.0-next.47`, React 19, and Node.js 24 or new
 
 The baseline includes upstream fixes for local Theia dependency linking and Linux preview retries, along with Electron 44.9.1. The patch stack also carries the upstream AppImage desktop-entry escaping fix from commit `2db26f3162e722bb6cbd530c5c7ae459f9bdbf2e`.
 
+The later snapshot `9c5d0eee` migrates the extensions to ES modules. In the `codex/theia-upstream-1.78` candidate, both Tauri profiles built, then stopped during workbench startup when the debug module injected an uninitialized service identifier.
+
 The deprecated `@theia/preview` and `@theia/ai-vercel-ai` packages are no longer installed. Markdown preview uses the bundled VS Code Markdown extensions. The critical desktop profile explicitly includes `@theia/mini-browser` and `@theia/terminal-manager`, preserving services that the previous profile reached through transitive dependencies.
 
-The ScanOSS deferred backend contract was remeasured against the complete Theia 1.77 build metadata: 281 exclusive inputs, with the real implementation absent from backend main and all seven declared runtime packages retained. The exact alias, output hash, input inventory, and dependency checks remain enforced.
+The ScanOSS deferred backend contract requires 281 exclusive inputs, with the implementation absent from the main backend and all seven runtime packages retained. On macOS arm64 the critical build measured 304 exclusive inputs both before and after this upstream update. The inventory check stops publication on that host.
 
 ## Local checks
 
