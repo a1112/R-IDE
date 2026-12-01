@@ -35,7 +35,7 @@ import {
     createTauriBrowserBuildPlans,
     ensureModuleScript
 } from '../../applications/browser/tauri-src/esbuild-deferred.mjs';
-import { createTheiaModuleDedupePlugin } from '../../applications/browser/ride-esbuild-dedupe.mjs';
+import { createTheiaModuleDedupePlugin, resolveBrowserReactAliases } from '../../applications/browser/ride-esbuild-dedupe.mjs';
 import { createWindowsCaCertsFallbackPlugin } from '../../applications/browser/tauri-src/windows-ca-certs-fallback.mjs';
 import { createProfileMetadataPlugin } from '../../applications/browser/tauri-src/esbuild-metadata.mjs';
 
@@ -962,6 +962,43 @@ test('Tauri browser build splits only the ESM main entry and keeps classic worke
     const full = createTauriBrowserBuildPlans(options, { ...criticalManifest, profile: 'full' }, path.resolve('full-target'));
     assert.deepEqual(full.main.alias ?? {}, {});
     assert.equal(full.main.plugins.some(plugin => plugin.name === 'ride-tauri-deferred-frontend-alias'), false);
+});
+
+test('a generated Tauri profile bundles one browser React runtime, including subpaths', async t => {
+    const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ride-react-aliases-'));
+    t.after(() => fs.promises.rm(directory, { recursive: true, force: true }));
+    const browserRoot = path.join(directory, 'applications', 'browser');
+    const profileRoot = path.join(browserRoot, '.ride-tauri-profile', 'builds', 'test');
+    const extension = path.join(profileRoot, 'node_modules', 'extension');
+    const browserModules = path.join(browserRoot, 'node_modules');
+    for (const modules of [browserModules, path.join(extension, 'node_modules')]) {
+        for (const [name, files] of [['react', ['index.js', 'jsx-runtime.js']], ['react-dom', ['client.js']]]) {
+            const packageRoot = path.join(modules, name);
+            await fs.promises.mkdir(packageRoot, { recursive: true });
+            await fs.promises.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name }));
+            for (const file of files) {
+                await fs.promises.writeFile(path.join(packageRoot, file), 'module.exports = {};\n');
+            }
+        }
+    }
+    await fs.promises.writeFile(path.join(extension, 'index.js'), "module.exports = [require('react/jsx-runtime'), require('react-dom/client')];\n");
+
+    const alias = resolveBrowserReactAliases(profileRoot);
+    assert.deepEqual(alias, resolveBrowserReactAliases(browserRoot));
+    const bundle = await esbuild.build({
+        absWorkingDir: profileRoot,
+        alias,
+        stdin: { contents: "window.fixture = [require('react'), require('extension')];", resolveDir: profileRoot },
+        bundle: true,
+        platform: 'browser',
+        write: false,
+        metafile: true,
+    });
+    const runtimes = Object.keys(bundle.metafile.inputs)
+        .filter(file => /(?:^|\/)node_modules\/(?:react|react-dom)\//u.test(file))
+        .map(file => path.relative(browserModules, path.resolve(profileRoot, file)))
+        .sort();
+    assert.deepEqual(runtimes, ['react-dom/client.js', 'react/index.js', 'react/jsx-runtime.js'].map(file => path.normalize(file)));
 });
 
 test('dedupe keeps a logical Theia package path when the profile uses a junction', async t => {

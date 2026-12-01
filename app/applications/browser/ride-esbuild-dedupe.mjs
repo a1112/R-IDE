@@ -4,6 +4,14 @@ import { createRequire } from 'node:module';
 
 const THEIA_PACKAGE_PREFIX = '@theia/';
 
+export function resolveBrowserReactAliases(applicationRoot) {
+  const browserRequire = createRequire(path.join(applicationRoot, 'package.json'));
+  return {
+    react: path.dirname(browserRequire.resolve('react/package.json')),
+    'react-dom': path.dirname(browserRequire.resolve('react-dom/package.json')),
+  };
+}
+
 function logicalResolvedPackagePath(applicationRoot, request, resolvedPath) {
     const normalizedRequest = request.replaceAll(/\/{2,}/g, '/');
     const segments = normalizedRequest.split('/');

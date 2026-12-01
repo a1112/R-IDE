@@ -8,7 +8,7 @@ import { nodeOptions } from './gen-esbuild.node.mjs';
 import { copy } from 'esbuild-plugin-copy';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createTheiaModuleDedupePlugin } from './ride-esbuild-dedupe.mjs';
+import { createTheiaModuleDedupePlugin, resolveBrowserReactAliases } from './ride-esbuild-dedupe.mjs';
 import {
     buildAllowedTheiaPackageSet,
     createTauriProfileAuditPlugin,
@@ -28,12 +28,11 @@ import { createWindowsCaCertsFallbackPlugin } from './tauri-src/windows-ca-certs
 
 import esbuild from 'esbuild';
 
-// The browser renderer and all React hooks must share the workspace React runtime.
-// Resolve nested peer copies through the same aliases.
+// Use one React runtime for the renderer and its hooks, including when this
+// file runs from a generated profile nested inside the browser workspace.
 browserOptions.alias = {
     ...(browserOptions.alias ?? {}),
-    react: path.resolve(__dirname, '../../node_modules/react'),
-    'react-dom': path.resolve(__dirname, '../../node_modules/react-dom'),
+    ...resolveBrowserReactAliases(__dirname),
 };
 
 const profileManifest = await loadTauriProfileManifest(__dirname);
