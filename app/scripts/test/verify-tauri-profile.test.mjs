@@ -41,7 +41,10 @@ const SCANOSS_BACKEND_DESCRIPTOR = Object.freeze({
 test('repository Tauri profile declares the exact deferred ScanOSS backend edge', () => {
   const appDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const profile = JSON.parse(fs.readFileSync(path.join(appDirectory, 'applications', 'browser', 'tauri-profile.json'), 'utf8'));
-  assert.deepEqual(profile.featureGroups.ai.deferredBackendModules, [SCANOSS_BACKEND_DESCRIPTOR]);
+  assert.deepEqual(profile.featureGroups.ai.deferredBackendModules, [{
+    ...SCANOSS_BACKEND_DESCRIPTOR,
+    exclusiveInputCount: { default: SCANOSS_BACKEND_DESCRIPTOR.exclusiveInputCount, 'darwin-arm64': 304 },
+  }]);
 });
 
 function canonicalJson(value) {

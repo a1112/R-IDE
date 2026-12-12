@@ -27,6 +27,11 @@ description = "Allows the R-IDE frontend to report an allowlisted startup milest
 commands.allow = ["ride_record_startup_milestone", "ride_record_startup_diagnostic"]
 
 [[permission]]
+identifier = "allow-ride-set-macos-glass-theme"
+description = "Allows the R-IDE frontend to match the main window glass tint to its workbench theme."
+commands.allow = ["ride_set_macos_glass_theme"]
+
+[[permission]]
 identifier = "allow-ride-show-main-menu"
 description = "Allows the R-IDE frontend to open the native application menu."
 commands.allow = ["ride_show_main_menu"]

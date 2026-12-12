@@ -143,6 +143,7 @@ publishDirectoryAtomic(targetDir, stagingDirectory => {
   });
   patchFrontendStaticPath(stagingDirectory);
   copyBundledNodeRuntime(stagingDirectory);
+  fs.copyFileSync(path.join(__dirname, 'ride-node-preload.cjs'), path.join(stagingDirectory, 'ride-node-preload.cjs'));
 
   for (const resource of extraNativeResources) {
     const relativeTarget = path.relative(targetDir, resource.target);

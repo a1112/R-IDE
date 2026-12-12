@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -23,6 +24,61 @@ const {
   rewriteDesktopHtml,
   validatePackagedProfileAssets,
 } = require('../../applications/tauri/copy-build-tree.js');
+const { verifyPluginPayload } = require('../../applications/tauri/verify-plugin-payload.js');
+
+test('Tauri production copy retains the previous payload until the selected plugin entries are complete', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-tauri-plugin-copy-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'plugins');
+  const application = path.join(root, 'applications', 'tauri');
+  const target = path.join(application, 'resources', 'plugins');
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(path.join(target, 'previous-build'), 'retained');
+  for (const script of ['copy-plugins.js', 'copy-build-tree.js', 'verify-plugin-payload.js']) {
+    fs.copyFileSync(path.join(path.dirname(tauriDirectory), script), path.join(application, script));
+  }
+
+  function writePlugin(publisher, name, entrypoints, command) {
+    const extension = path.join(source, `${publisher}.${name}`, 'extension');
+    fs.mkdirSync(extension, { recursive: true });
+    fs.writeFileSync(path.join(extension, 'package.json'), JSON.stringify({
+      publisher,
+      name,
+      ...entrypoints,
+      ...(command ? { contributes: { commands: [{ command }] } } : {}),
+    }));
+    return extension;
+  }
+
+  writePlugin('MS-CEINTL', 'vscode-language-pack-zh-hans');
+  const git = writePlugin('vscode', 'git', { main: './main' }, 'git.refresh');
+  const gitBase = writePlugin('vscode', 'git-base', { main: './index.js' });
+  const markdown = writePlugin('vscode', 'markdown-language-features', {
+    main: './main', browser: './browser.js',
+  }, 'markdown.showPreview');
+  writePlugin('extra', 'optional', { main: './not-downloaded' });
+
+  const copy = () => spawnSync(process.execPath, [path.join(application, 'copy-plugins.js'), '--bundle'], {
+    encoding: 'utf8',
+    env: { ...process.env, RIDE_COPY_PLUGINS: '0', RIDE_PLUGIN_PROFILE: 'lean', RIDE_PLUGIN_INCLUDE: '', RIDE_PLUGIN_EXCLUDE: '' },
+  });
+  const incomplete = copy();
+  assert.equal(incomplete.status, 1);
+  assert.match(incomplete.stderr, /vscode\.git: main entry/);
+  assert.match(incomplete.stderr, /vscode\.markdown-language-features: browser entry/);
+  assert.equal(fs.readFileSync(path.join(target, 'previous-build'), 'utf8'), 'retained');
+
+  for (const file of [path.join(git, 'main.js'), path.join(gitBase, 'index.js'),
+    path.join(markdown, 'main.js'), path.join(markdown, 'browser.js')]) {
+    fs.writeFileSync(file, '');
+  }
+  const complete = copy();
+  assert.equal(complete.status, 0, complete.stderr);
+  assert.deepEqual(verifyPluginPayload(target), { pluginCount: 4, main: 3, browser: 1 });
+  assert.equal(fs.existsSync(path.join(target, 'previous-build')), false);
+  fs.rmSync(path.join(target, 'vscode.markdown-language-features'), { recursive: true });
+  assert.throws(() => verifyPluginPayload(target), /vscode\.markdown-language-features: required plugin is missing/);
+});
 
 function invokedCommands(source) {
   const invokeNames = new Set(['invoke']);
@@ -96,6 +152,7 @@ test('remote Tauri frontend receives only audited per-command permissions', asyn
     'ride_plugin_directories',
     'ride_record_startup_diagnostic',
     'ride_record_startup_milestone',
+    'ride_set_macos_glass_theme',
     'ride_show_main_menu',
     'ride_smoke_complete',
     'ride_smoke_plan',
@@ -275,7 +332,8 @@ test('desktop HTML rewrite preserves module scripts and rejects remaining inline
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /connect-src 'self' data: http: https: ws: wss:/);
   assert.match(html, /<script type="text\/javascript" src="\.\/ride-bootstrap\.js"/);
-  assert.match(html, /<script type="module" src="\.\/bundle\.js" charset="utf-8"><\/script>/);
+  assert.match(html, /<link rel="modulepreload" href="\.\/bundle\.js">/);
+  assert.match(html, /<script type="module" src="\.\/ride-frontend\.js" charset="utf-8"><\/script>/);
   assert.doesNotMatch(html, /<script\b(?![^>]*\bsrc=)[^>]*>/);
   assert.throws(
     () => rewriteDesktopHtml('<html><head></head><body><script src="./bundle.js"></script><script>alert(1)</script></body></html>'),
@@ -385,7 +443,12 @@ test('runtime gateway capability is exact, registered before WebView creation, a
   const libSource = await readFile(path.join(tauriDirectory, 'src', 'lib.rs'), 'utf8');
   const nativeChromeSource = await readFile(path.join(tauriDirectory, 'src', 'native_chrome.rs'), 'utf8');
   const sidecarSource = await readFile(path.join(tauriDirectory, 'src', 'sidecar.rs'), 'utf8');
+  const startupSource = await readFile(path.join(tauriDirectory, 'src', 'startup.rs'), 'utf8');
   const capability = JSON.parse(await readFile(path.join(tauriDirectory, 'capabilities', 'default.json'), 'utf8'));
+  const gatewayPermissions = /GATEWAY_CAPABILITY_PERMISSIONS[^=]*=\s*\[([\s\S]*?)\];/.exec(startupSource);
+  assert.ok(gatewayPermissions, 'expected the runtime gateway permission list');
+  assert.deepEqual(gatewayPermissions[1].match(/"[^"]+"/g).map(value => JSON.parse(value)).sort(),
+    capability.permissions.filter(permission => permission !== 'allow-ride-record-startup-diagnostic').sort());
 
   assert.match(libSource, /CapabilityBuilder::new/);
   assert.match(libSource, /\.remote\([^\n]*origin/);
@@ -398,7 +461,7 @@ test('runtime gateway capability is exact, registered before WebView creation, a
     'runtime gateway capability must be registered before the main WebView is created'
   );
   assert.equal(libSource.includes('http://127.0.0.1:*'), false);
-  assert.match(sidecarSource, /command\.env\("THEIA_HOSTS",\s*public_authority\)/);
+  assert.match(sidecarSource, /command\.set_environment\("THEIA_HOSTS",\s*&public_authority\)/);
   assert.doesNotMatch(sidecarSource, /(?:std::env|env)::set_var\("THEIA_HOSTS"/);
 
   const frontendReadySource = nativeChromeSource

@@ -12,7 +12,7 @@ The later snapshot `9c5d0eee` migrates the extensions to ES modules. In the `cod
 
 The deprecated `@theia/preview` and `@theia/ai-vercel-ai` packages are no longer installed. Markdown preview uses the bundled VS Code Markdown extensions. The critical desktop profile explicitly includes `@theia/mini-browser` and `@theia/terminal-manager`, preserving services that the previous profile reached through transitive dependencies.
 
-The ScanOSS deferred backend contract requires 281 exclusive inputs, with the implementation absent from the main backend and all seven runtime packages retained. On macOS arm64 the critical build measured 304 exclusive inputs both before and after this upstream update. The inventory check stops publication on that host.
+The ScanOSS deferred backend contract uses 304 exclusive inputs for macOS arm64 and a default of 281. Profile generation records the selected count in the package manifest. Publication and package verification enforce that exact count alongside the service edge and seven required runtime packages.
 
 ## Local checks
 

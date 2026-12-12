@@ -37,6 +37,22 @@ pub const GATEWAY_BIND_CLEANUP_GRACE: std::time::Duration = std::time::Duration:
 pub const WINDOW_PRESENTATION_BUDGET: std::time::Duration = std::time::Duration::from_millis(200);
 static NEXT_SECONDARY_WINDOW_ID: AtomicU64 = AtomicU64::new(1);
 
+fn increment_saturating_counter(
+    counter: &AtomicU64,
+    limit: u64,
+    update_order: Ordering,
+    load_order: Ordering,
+) {
+    let mut count = counter.load(load_order);
+    loop {
+        let next = count.saturating_add(1).min(limit);
+        match counter.compare_exchange_weak(count, next, update_order, load_order) {
+            Ok(_) => return,
+            Err(current) => count = current,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum RustStartupCheckpoint {
     RuntimePathsResolved,
@@ -298,6 +314,8 @@ pub struct AppState {
     pub startup_mode: Mutex<startup_metrics::StartupMode>,
     pub gateway: Mutex<Option<startup_gateway::StartupGateway>>,
     pub runtime_paths: startup::RuntimePathsCache,
+    #[cfg(target_os = "macos")]
+    macos_startup_expanded: AtomicBool,
     application_shutdown: ApplicationShutdown,
     application_cleanup_retry_running: AtomicBool,
     application_cleanup_recovered: AtomicBool,
@@ -333,6 +351,8 @@ impl AppState {
             startup_mode: Mutex::new(startup_mode),
             gateway: Mutex::new(None),
             runtime_paths: startup::RuntimePathsCache::initialized(runtime_paths),
+            #[cfg(target_os = "macos")]
+            macos_startup_expanded: AtomicBool::new(false),
             application_shutdown: ApplicationShutdown::new(),
             application_cleanup_retry_running: AtomicBool::new(false),
             application_cleanup_recovered: AtomicBool::new(false),
@@ -623,6 +643,14 @@ pub fn run() {
         eprintln!("Failed to start R-IDE: missing main window configuration");
         return;
     };
+    #[cfg(target_os = "macos")]
+    {
+        main_window_config.width = 480.0;
+        main_window_config.height = 300.0;
+        main_window_config.min_width = None;
+        main_window_config.min_height = None;
+        main_window_config.resizable = false;
+    }
     let runtime_paths = match sidecar::resolve_runtime_paths_before_app(context.package_info()) {
         Ok(paths) => paths,
         Err(error) => {
@@ -645,6 +673,12 @@ pub fn run() {
             main_window_config.url.clone(),
         ),
     );
+    let config_path = sidecar::node_runtime_path(&runtime_paths.config_directory());
+    let desktop_context = serde_json::json!({
+        "configDirectory": config_path.to_str().filter(|_| config_path.is_absolute() && std::env::var_os("RIDE_BACKEND_PATH").is_none()),
+        "metrics": std::env::var_os(startup_metrics::STARTUP_REPORT_ENV).is_some(),
+        "diagnostics": std::env::var_os(startup_diagnostics::STARTUP_DIAGNOSTIC_REPORT_ENV).is_some(),
+    });
     configure_local_proxy_bypass();
     let _ = env_logger::try_init();
 
@@ -786,8 +820,14 @@ pub fn run() {
                         &app.state::<AppState>().startup_metrics,
                         RustStartupCheckpoint::WindowBuildStarted,
                     );
-                    let window =
-                        tauri::WebviewWindowBuilder::from_config(app.handle(), &main_window_config)?
+                    let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &main_window_config)?;
+                    if let tauri::WebviewUrl::External(url) = &main_window_config.url {
+                        let origin = serde_json::to_string(&url.origin().ascii_serialization())?;
+                        builder = builder.initialization_script(format!(
+                            "if (window === window.top && location.origin === {origin} && (location.pathname === '/' || location.pathname === '/index.html')) {{ Object.defineProperty(window, '__rideDesktopContext', {{ value: Object.freeze({desktop_context}) }}); }}"
+                        ));
+                    }
+                    let window = builder
                             .on_page_load(|window, payload| {
                                 if should_record_smoke_document_lifecycle(
                                     window.label(),
@@ -869,6 +909,17 @@ pub fn run() {
             app.state::<AppState>()
                 .startup_metrics
                 .record_or_warn(startup_metrics::StartupMilestone::NativeWindowVisible);
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // A stalled frontend must not leave working controls confined to the splash size.
+                    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+                    if let Some(window) = handle.get_webview_window("main") {
+                        native_chrome::expand_macos_startup_window(&window);
+                    }
+                });
+            }
             if !presentation.shown_within_deadline {
                 log::warn!(
                     "Native window became visible after the absolute {}ms startup deadline (presentation budget: {}ms)",
@@ -890,6 +941,7 @@ pub fn run() {
             native_chrome::ride_show_main_menu,
             native_chrome::ride_start_window_drag,
             native_chrome::ride_window_control,
+            native_chrome::ride_set_macos_glass_theme,
             native_chrome::ride_frontend_ready,
             native_chrome::ride_record_startup_diagnostic,
             native_chrome::ride_record_startup_milestone,
@@ -1170,6 +1222,7 @@ mod tests {
             source: launch_intent::LaunchSource::Initial,
             workspace: "workspace".into(),
             files: vec!["workspace/initial.R".into()],
+            explicit_workspace: false,
         };
         let setup_next_id = Arc::new(Mutex::new(None));
         let observed_setup_next_id = Arc::clone(&setup_next_id);
@@ -1246,7 +1299,8 @@ mod tests {
             id: 1,
             source: launch_intent::LaunchSource::Initial,
             workspace: PathBuf::from("explicit-workspace"),
-            files: vec![PathBuf::from("explicit-workspace/initial.R")],
+            files: Vec::new(),
+            explicit_workspace: true,
         };
 
         assert_eq!(

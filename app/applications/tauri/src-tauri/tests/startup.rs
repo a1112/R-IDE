@@ -107,6 +107,23 @@ fn process_scope_can_resolve_numeric_sessions_without_parsing_macos_sess_pointer
 }
 
 #[test]
+fn macos_cleanup_scope_ignores_defunct_processes_and_keeps_live_descendants() {
+    let (members, groups) = parse_backend_process_scope_members_with_session_query(
+        "4100 4100 Z+\n4101 4100 Z\n4102 4102 S+\n",
+        &[4100],
+        Some(4100),
+        |pid, _pgid| {
+            assert_eq!(pid, 4102);
+            Ok(Some(4100))
+        },
+    )
+    .unwrap();
+
+    assert_eq!(members, vec![4102]);
+    assert_eq!(groups, vec![4102]);
+}
+
+#[test]
 fn unix_cleanup_enumerators_do_not_join_the_application_process_group() {
     let startup_source = include_str!("../src/startup.rs");
     let enumerator = startup_source

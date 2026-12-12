@@ -19,12 +19,16 @@ const {
   assertRequiredRegularFiles,
   copyRegularTree,
   publishDirectoryAtomic,
+  requiredPluginWebviewFiles,
   rewriteDesktopHtml,
 } = require('./copy-build-tree');
 
 const sourceDir = path.resolve(__dirname, '../browser/lib/frontend');
 const targetDir = path.resolve(__dirname, './browser-frontend');
 const tauriFrontendDir = path.resolve(__dirname, './tauri-frontend');
+const appIconDirectory = path.join(__dirname, 'src-tauri', 'icons', 'ride-monogram');
+const appIconSource = '512x512.png';
+const appIconName = 'ride-app-icon.png';
 
 const requiredFiles = [
   'index.html',
@@ -49,6 +53,20 @@ const frontendBootstrap = `(() => {
   }
 
   const diagnosticLimit = 4096;
+  let resolveBackendSession;
+  let pendingSession = Promise.resolve();
+  const backendSession = new Promise(resolve => { resolveBackendSession = resolve; });
+  const refreshBackendSession = () => {
+    pendingSession = pendingSession.then(async () => {
+      const response = await window.fetch('/_ride/startup/session', {
+        method: 'HEAD', credentials: 'same-origin', cache: 'no-store'
+      }).catch(() => undefined);
+      // Legacy mode serves the initial document from Theia itself.
+      if (response?.ok || response?.status === 404) {
+        resolveBackendSession();
+      }
+    });
+  };
   const oneShots = Object.create(null);
   const once = (name, operation) => {
     if (!oneShots[name]) {
@@ -58,6 +76,12 @@ const frontendBootstrap = `(() => {
   };
 
   window.__rideStartup = Object.freeze({
+    waitForBackendSession() {
+      return once('backend_session', () => {
+        refreshBackendSession();
+        return backendSession;
+      });
+    },
     markBundleLoaded() {
       return once('frontend_bundle_loaded', () => window.fetch('/_ride/startup/milestones', {
         method: 'POST',
@@ -68,8 +92,12 @@ const frontendBootstrap = `(() => {
     }
   });
 
+  // Start the cookie exchange while WebKit is fetching and compiling the module graph.
+  void window.__rideStartup.waitForBackendSession();
+
   let currentGeneration;
   let currentState;
+  let sessionGeneration;
   let retriedGeneration;
   let overlay;
   let diagnostic;
@@ -171,6 +199,10 @@ const frontendBootstrap = `(() => {
       retry.disabled = retriedGeneration === currentGeneration;
     } else if (update.state === 'ready') {
       removeOverlay();
+      if (sessionGeneration !== update.generation) {
+        sessionGeneration = update.generation;
+        refreshBackendSession();
+      }
     } else if (retry) {
       retry.disabled = true;
     }
@@ -178,7 +210,18 @@ const frontendBootstrap = `(() => {
 })();
 `;
 
-const afterBundleScript = `window.__rideStartup?.markBundleLoaded();
+const frontendScript = `const startup = window.__rideStartup;
+Promise.resolve(startup?.waitForBackendSession())
+  .then(() => import('./bundle.js'))
+  .then(() => startup?.markBundleLoaded())
+  .catch(error => console.error('R-IDE frontend startup failed', error));
+`;
+
+// Current profile bundles have a Theia preload contribution that gates the
+// first backend RPC. Older and plain browser bundles still need the outer gate.
+const sessionGatedFrontendScript = `import('./bundle.js')
+  .then(() => window.__rideStartup?.markBundleLoaded())
+  .catch(error => console.error('R-IDE frontend startup failed', error));
 `;
 
 const bootstrapHtml = `<!DOCTYPE html>
@@ -275,23 +318,73 @@ const tauriBootstrapScript = `(() => {
 })();
 `;
 
+function useMacStartupAppearance(html) {
+  const iconUrl = `./${appIconName}`;
+  // Theia removes its preload element after startup, including this stylesheet.
+  const startupMarkup = `<style>
+    html, body, .theia-preload, .ride-bootstrap {
+      background: transparent !important;
+    }
+    .theia-preload, #theia-app-shell {
+      transition: opacity 0.30s ease-out;
+    }
+    body:has(> .theia-preload:not(.theia-hidden)) #theia-app-shell {
+      opacity: 0;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .theia-preload, #theia-app-shell { transition: none; }
+    }
+    .ride-bootstrap {
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  </style>
+  <img id="spinner" src="${iconUrl}" width="84" height="84" alt="R-IDE">`;
+  return html
+    .replace(/<svg\b[^>]*\bid=["']spinner["'][^>]*>[\s\S]*?<\/svg>/i, startupMarkup)
+    .replace(/<link\b(?=[^>]*\brel=["']icon["'])[^>]*>/gi, '')
+    .replace(/<head\b[^>]*>/i, head => `${head}
+  <link rel="icon" type="image/png" href="${iconUrl}">
+  <link rel="preload" as="image" href="${iconUrl}">`);
+}
+
 function copyFrontendResources(options = {}) {
   const resolvedSourceDir = path.resolve(options.sourceDir ?? sourceDir);
   const resolvedTargetDir = path.resolve(options.targetDir ?? targetDir);
   const resolvedTauriFrontendDir = path.resolve(options.tauriFrontendDir ?? tauriFrontendDir);
   const includeSourceMaps = options.includeSourceMaps ?? process.env.RIDE_COPY_SOURCEMAPS === '1';
+  const pluginWebviewDir = path.resolve(resolvedSourceDir, '../webview/pre');
+  const macos = process.platform === 'darwin';
+  const appIcon = path.join(appIconDirectory, appIconSource);
 
   assertRequiredRegularFiles(resolvedSourceDir, requiredFiles);
+  if (macos) {
+    assertRequiredRegularFiles(pluginWebviewDir, requiredPluginWebviewFiles);
+    assertRequiredRegularFiles(appIconDirectory, [appIconSource]);
+  }
   publishDirectoryAtomic(resolvedTargetDir, stagingDirectory => {
     copyRegularTree(resolvedSourceDir, stagingDirectory, { includeSourceMaps });
+    if (macos || fs.existsSync(appIcon)) {
+      fs.copyFileSync(appIcon, path.join(stagingDirectory, appIconName));
+    }
+    if (macos) {
+      copyRegularTree(pluginWebviewDir, path.join(stagingDirectory, 'webview'), { includeSourceMaps });
+    }
     const htmlPath = path.join(stagingDirectory, 'index.html');
-    fs.writeFileSync(htmlPath, rewriteDesktopHtml(fs.readFileSync(htmlPath, 'utf8')));
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const gated = /<script\s+type="module" src="\.\/bundle\.js" charset="utf-8" data-ride-session-preload><\/script>/i.test(html);
+    const desktopHtml = rewriteDesktopHtml(html);
+    fs.writeFileSync(htmlPath, macos ? useMacStartupAppearance(desktopHtml) : desktopHtml);
     fs.writeFileSync(path.join(stagingDirectory, 'ride-bootstrap.js'), frontendBootstrap);
-    fs.writeFileSync(path.join(stagingDirectory, 'ride-after-bundle.js'), afterBundleScript);
+    fs.writeFileSync(path.join(stagingDirectory, 'ride-frontend.js'), gated ? sessionGatedFrontendScript : frontendScript);
   });
 
   publishDirectoryAtomic(resolvedTauriFrontendDir, stagingDirectory => {
-    fs.writeFileSync(path.join(stagingDirectory, 'index.html'), bootstrapHtml);
+    if (macos) {
+      fs.copyFileSync(appIcon, path.join(stagingDirectory, appIconName));
+    }
+    fs.writeFileSync(path.join(stagingDirectory, 'index.html'), macos ? useMacStartupAppearance(bootstrapHtml) : bootstrapHtml);
     fs.writeFileSync(path.join(stagingDirectory, 'bootstrap.js'), tauriBootstrapScript);
   });
 }

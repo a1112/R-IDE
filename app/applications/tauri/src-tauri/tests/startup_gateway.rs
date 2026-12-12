@@ -1012,6 +1012,118 @@ async fn foreign_authority_origin_forwarding_and_absolute_targets_are_rejected()
     gateway.shutdown().await;
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn plugin_webview_origin_can_only_read_bundled_webview_assets() {
+    let frontend = TemporaryFrontend::new();
+    fs::create_dir(frontend.root.join("webview")).unwrap();
+    fs::write(
+        frontend.root.join("webview/index.html"),
+        b"<html>preview</html>",
+    )
+    .unwrap();
+    let gateway = bind_gateway(&frontend).await;
+    let cookie = bootstrap_session(&gateway).await;
+    let port = gateway_addr(&gateway).port();
+    let host = format!("{}.webview.localhost:{port}", Uuid::new_v4());
+    let origin = format!("http://{host}");
+    let webview_headers = [
+        (HOST.as_str(), host.as_str()),
+        (ORIGIN.as_str(), origin.as_str()),
+    ];
+    let response = send_request(
+        &gateway,
+        Method::GET,
+        "/webview/index.html?id=fixture",
+        &webview_headers,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!response.headers().contains_key(SET_COOKIE));
+    assert_eq!(response_bytes(response).await, "<html>preview</html>");
+
+    let cookie_headers = [
+        (HOST.as_str(), host.as_str()),
+        (COOKIE.as_str(), cookie.as_str()),
+    ];
+    let main_headers = [(COOKIE.as_str(), cookie.as_str())];
+    let other_origin_headers = [
+        (HOST.as_str(), host.as_str()),
+        (ORIGIN.as_str(), "http://other.webview.localhost"),
+    ];
+    let invalid_host = format!("preview.webview.localhost:{port}");
+    let invalid_host_headers = [(HOST.as_str(), invalid_host.as_str())];
+    for (method, path, headers) in [
+        (Method::GET, "/", cookie_headers.as_slice()),
+        (
+            Method::GET,
+            "/_ride/startup/status",
+            cookie_headers.as_slice(),
+        ),
+        (Method::GET, "/socket.io/", cookie_headers.as_slice()),
+        (
+            Method::GET,
+            "/%77ebview/index.html",
+            main_headers.as_slice(),
+        ),
+        (
+            Method::GET,
+            "/webview/index.html",
+            other_origin_headers.as_slice(),
+        ),
+        (
+            Method::GET,
+            "/webview/index.html",
+            invalid_host_headers.as_slice(),
+        ),
+        (
+            Method::POST,
+            "/webview/index.html",
+            webview_headers.as_slice(),
+        ),
+    ] {
+        let response = send_request(&gateway, method, path, headers).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    gateway.shutdown().await;
+}
+
+#[tokio::test]
+async fn authenticated_startup_session_gets_theia_cookie_from_the_sidecar_index() {
+    let frontend = TemporaryFrontend::new();
+    let gateway = bind_gateway(&frontend).await;
+    let cookie = bootstrap_session(&gateway).await;
+    let backend_cookie = "theia-connection-token=fixture; Path=/; HttpOnly; SameSite=Strict";
+    let backend = FakeBackend::spawn(Arc::new(move |request| {
+        Box::pin(async move {
+            assert_eq!(request.method(), Method::HEAD);
+            assert_eq!(request.uri().path(), "/");
+            assert!(!request.headers().contains_key(COOKIE));
+            Response::builder()
+                .header(SET_COOKIE, backend_cookie)
+                .body(empty_test_body())
+                .unwrap()
+        })
+    }))
+    .await;
+    let generation = gateway.state().begin_backend_start().await.unwrap();
+    gateway
+        .state()
+        .backend_ready(generation, backend.addr)
+        .await
+        .unwrap();
+
+    let path = "/_ride/startup/session";
+    let response = send_request(&gateway, Method::HEAD, path, &[]).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = send_request(&gateway, Method::HEAD, path, &[(COOKIE.as_str(), &cookie)]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get(SET_COOKIE).unwrap(), backend_cookie);
+
+    gateway.shutdown().await;
+    backend.shutdown().await;
+}
+
 #[tokio::test]
 async fn authenticated_startup_status_returns_a_bounded_public_snapshot() {
     let frontend = TemporaryFrontend::new();

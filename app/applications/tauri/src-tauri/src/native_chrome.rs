@@ -50,6 +50,20 @@ pub fn ride_window_control(window: WebviewWindow, action: String) -> Result<(), 
 }
 
 #[tauri::command]
+pub fn ride_set_macos_glass_theme(window: WebviewWindow, light: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if window.label() == "main" {
+        let main_window = window.clone();
+        return window
+            .run_on_main_thread(move || set_macos_glass_theme(&main_window, light))
+            .map_err(|error| error.to_string());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, light);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn ride_frontend_ready(
     app: AppHandle,
     window: WebviewWindow,
@@ -59,6 +73,8 @@ pub fn ride_frontend_ready(
         "Frontend ready (locale={})",
         locale.as_deref().unwrap_or("unknown")
     );
+    #[cfg(target_os = "macos")]
+    expand_macos_startup_window(&window);
 
     let state = app.state::<AppState>();
     let report = state.launch_intent_router.frontend_ready_after_show(
@@ -275,10 +291,260 @@ pub fn configure_native_window(window: &WebviewWindow) {
     }
 
     #[cfg(target_os = "macos")]
-    configure_macos_window(window);
+    {
+        configure_macos_window(window);
+        let glass = !objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .accessibilityDisplayShouldReduceTransparency()
+            && try_apply_macos_liquid_glass(window);
+        add_macos_window_tint(window, glass);
+        log::info!(
+            "{}",
+            if glass {
+                "Applied macOS Liquid Glass backing"
+            } else {
+                "Applied opaque macOS window backing"
+            }
+        );
+    }
+}
 
-    #[cfg(all(not(mobile), target_os = "macos"))]
-    apply_macos_vibrancy(window);
+#[cfg(target_os = "macos")]
+pub(crate) fn expand_macos_startup_window(window: &WebviewWindow) {
+    if window.label() != "main" {
+        return;
+    }
+    let main_window = window.clone();
+    if let Err(error) = window.run_on_main_thread(move || resize_macos_startup_window(&main_window))
+    {
+        log::warn!("Failed to schedule workbench window expansion: {error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn resize_macos_startup_window(window: &WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWorkspace};
+    use std::sync::atomic::Ordering;
+
+    let Some(config) = window
+        .app_handle()
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|entry| entry.label == "main")
+    else {
+        return;
+    };
+    let Ok(raw_window) = window.ns_window() else {
+        return;
+    };
+    // The Tauri window owns this NSWindow for the duration of the main-thread callback.
+    let Some(native_window) = (unsafe { raw_window.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    if window
+        .state::<AppState>()
+        .macos_startup_expanded
+        .swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
+
+    let current = native_window.frame();
+    let mut target = current;
+    target.size.width = 1200.0;
+    target.size.height = 800.0;
+    let screen = native_window.screen().map(|screen| screen.visibleFrame());
+    if let Some(area) = screen {
+        target.size.width = target.size.width.min(area.size.width);
+        target.size.height = target.size.height.min(area.size.height);
+    }
+    target.origin.x += (current.size.width - target.size.width) / 2.0;
+    target.origin.y += (current.size.height - target.size.height) / 2.0;
+    if let Some(area) = screen {
+        target.origin.x = target.origin.x.clamp(
+            area.origin.x,
+            area.origin.x + (area.size.width - target.size.width),
+        );
+        target.origin.y = target.origin.y.clamp(
+            area.origin.y,
+            area.origin.y + (area.size.height - target.size.height),
+        );
+    }
+
+    let animate = !NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    native_window.setFrame_display_animate(target, true, animate);
+    let mut minimum = target.size;
+    minimum.width = config.min_width.unwrap_or(0.0).min(target.size.width);
+    minimum.height = config.min_height.unwrap_or(0.0).min(target.size.height);
+    native_window.setContentMinSize(minimum);
+    if let Err(error) = window.set_resizable(config.resizable) {
+        log::warn!("Failed to restore workbench window resizing: {error}");
+    }
+    log::info!("Expanded macOS startup window with animation={animate}");
+}
+
+#[cfg(target_os = "macos")]
+fn add_macos_window_tint(window: &WebviewWindow, glass: bool) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSBox, NSBoxType, NSTitlePosition,
+        NSUserInterfaceItemIdentification, NSWindow, NSWindowOrderingMode,
+    };
+    use objc2_foundation::ns_string;
+
+    let (Some(main_thread), Ok(raw_window)) = (MainThreadMarker::new(), window.ns_window()) else {
+        return;
+    };
+    // This function runs before the Tauri-owned window is shown.
+    let Some(native_window) = (unsafe { raw_window.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    let Some(content) = native_window.contentView() else {
+        return;
+    };
+
+    let tint = NSBox::initWithFrame(main_thread.alloc(), content.bounds());
+    tint.setIdentifier(Some(ns_string!("ride-window-tint")));
+    tint.setBoxType(NSBoxType::Custom);
+    tint.setTitlePosition(NSTitlePosition::NoTitle);
+    tint.setBorderWidth(0.0);
+    let light = matches!(window.theme(), Ok(tauri::Theme::Light));
+    tint.setFillColor(&macos_window_tint(light, if glass { 0.80 } else { 1.0 }));
+    tint.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    // The native material was inserted behind every existing subview. Keep the tint below WebKit.
+    let material = glass.then(|| content.subviews().firstObject()).flatten();
+    if let Some(material) = material {
+        content.addSubview_positioned_relativeTo(
+            &tint,
+            NSWindowOrderingMode::Above,
+            Some(&material),
+        );
+    } else {
+        content.addSubview_positioned_relativeTo(&tint, NSWindowOrderingMode::Below, None);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_window_tint(light: bool, opacity: f64) -> objc2::rc::Retained<objc2_app_kit::NSColor> {
+    let [red, green, blue] = if light {
+        [238.0, 243.0, 250.0]
+    } else {
+        [20.0, 24.0, 33.0]
+    };
+    objc2_app_kit::NSColor::colorWithSRGBRed_green_blue_alpha(
+        red / 255.0,
+        green / 255.0,
+        blue / 255.0,
+        opacity,
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_glass_theme(window: &WebviewWindow, light: bool) {
+    use objc2_app_kit::{NSBox, NSUserInterfaceItemIdentification, NSWindow};
+    use objc2_foundation::ns_string;
+
+    let Ok(raw_window) = window.ns_window() else {
+        return;
+    };
+    // The main-thread callback borrows the Tauri-owned NSWindow.
+    let Some(native_window) = (unsafe { raw_window.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    if let Some(content) = native_window.contentView() {
+        for view in content.subviews().iter() {
+            if view.identifier().as_deref() == Some(ns_string!("ride-window-tint")) {
+                if let Ok(tint) = view.downcast::<NSBox>() {
+                    tint.setFillColor(&macos_window_tint(light, tint.fillColor().alphaComponent()));
+                }
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+const WINDOW_CORNER_RADIUS: f64 = 10.0;
+
+#[cfg(target_os = "macos")]
+fn configure_macos_window(window: &WebviewWindow) {
+    use objc2::{class, msg_send, runtime::AnyObject};
+
+    let Ok(ns_window_ptr) = window.ns_window() else {
+        return;
+    };
+
+    unsafe {
+        let ns_window = ns_window_ptr.cast::<AnyObject>();
+        let clear_color: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+
+        let _: () = msg_send![ns_window, setOpaque: false];
+        let _: () = msg_send![ns_window, setBackgroundColor: clear_color];
+        let _: () = msg_send![ns_window, setHasShadow: true];
+        let _: () = msg_send![ns_window, setMovableByWindowBackground: false];
+
+        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
+        if !content_view.is_null() {
+            let _: () = msg_send![content_view, setWantsLayer: true];
+
+            let layer: *mut AnyObject = msg_send![content_view, layer];
+            if !layer.is_null() {
+                let _: () = msg_send![layer, setCornerRadius: WINDOW_CORNER_RADIUS];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+                let _: () = msg_send![layer, setAllowsEdgeAntialiasing: true];
+                let _: () = msg_send![layer, setNeedsDisplay];
+            }
+        }
+
+        let _: () = msg_send![ns_window, invalidateShadow];
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn try_apply_macos_liquid_glass(window: &WebviewWindow) -> bool {
+    use objc2::{msg_send, rc::Retained, runtime::AnyClass, MainThreadMarker};
+    use objc2_app_kit::{
+        NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle, NSWindow,
+        NSWindowOrderingMode,
+    };
+
+    let Some(_main_thread) = MainThreadMarker::new() else {
+        return false;
+    };
+    // AppKit on macOS 26 and later provides this class. Look it up at runtime so
+    // earlier systems can continue using their existing Sidebar material.
+    let Some(glass_class) = AnyClass::get(c"NSGlassEffectView") else {
+        return false;
+    };
+    let Ok(ns_window) = window.ns_window() else {
+        return false;
+    };
+    // Tauri owns the NSWindow and this function runs on the main thread.
+    let Some(ns_window) = (unsafe { ns_window.cast::<NSWindow>().as_ref() }) else {
+        return false;
+    };
+    let Some(content_view) = ns_window.contentView() else {
+        return false;
+    };
+    // The runtime class above is NSGlassEffectView. AppKit's `new` returns an owned view.
+    let glass: Option<Retained<NSGlassEffectView>> = unsafe { msg_send![glass_class, new] };
+    let Some(glass) = glass else {
+        return false;
+    };
+
+    glass.setFrame(content_view.bounds());
+    glass.setStyle(NSGlassEffectViewStyle::Regular);
+    glass.setCornerRadius(WINDOW_CORNER_RADIUS);
+    glass.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    // Preserve the WKWebView's parent, layout, and responder chain. The web
+    // workbench controls which parts of the native backdrop are visible.
+    content_view.addSubview_positioned_relativeTo(&glass, NSWindowOrderingMode::Below, None);
+    true
 }
 
 #[cfg(test)]
@@ -372,55 +638,5 @@ mod startup_diagnostic_tests {
         assert!(startup_receiver
             .recv_timeout(Duration::from_millis(20))
             .is_err());
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn configure_macos_window(window: &WebviewWindow) {
-    use objc2::{class, msg_send, runtime::AnyObject};
-
-    const WINDOW_CORNER_RADIUS: f64 = 10.0;
-
-    let Ok(ns_window_ptr) = window.ns_window() else {
-        return;
-    };
-
-    unsafe {
-        let ns_window = ns_window_ptr.cast::<AnyObject>();
-        let clear_color: *mut AnyObject = msg_send![class!(NSColor), clearColor];
-
-        let _: () = msg_send![ns_window, setOpaque: false];
-        let _: () = msg_send![ns_window, setBackgroundColor: clear_color];
-        let _: () = msg_send![ns_window, setHasShadow: true];
-        let _: () = msg_send![ns_window, setMovableByWindowBackground: false];
-
-        let content_view: *mut AnyObject = msg_send![ns_window, contentView];
-        if !content_view.is_null() {
-            let _: () = msg_send![content_view, setWantsLayer: true];
-
-            let layer: *mut AnyObject = msg_send![content_view, layer];
-            if !layer.is_null() {
-                let _: () = msg_send![layer, setCornerRadius: WINDOW_CORNER_RADIUS];
-                let _: () = msg_send![layer, setMasksToBounds: true];
-                let _: () = msg_send![layer, setAllowsEdgeAntialiasing: true];
-                let _: () = msg_send![layer, setNeedsDisplay];
-            }
-        }
-
-        let _: () = msg_send![ns_window, invalidateShadow];
-    }
-}
-
-#[cfg(all(not(mobile), target_os = "macos"))]
-fn apply_macos_vibrancy(window: &WebviewWindow) {
-    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
-
-    if let Err(error) = apply_vibrancy(
-        window,
-        NSVisualEffectMaterial::Sidebar,
-        Some(NSVisualEffectState::Active),
-        Some(18.0),
-    ) {
-        log::warn!("Failed to apply macOS vibrancy: {}", error);
     }
 }

@@ -15,11 +15,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const { copyRegularTree, publishDirectoryAtomic } = require('./copy-build-tree');
+const { listPluginDirectories, verifyPluginPayload } = require('./verify-plugin-payload');
 
 // 源插件目录（相对于项目根目录）
 const sourcePluginsDir = path.resolve(__dirname, '../../plugins');
 const copyPluginsValue = (process.env.RIDE_COPY_PLUGINS || '').trim().toLowerCase();
-const shouldCopyPlugins = process.argv.includes('--bundle') || (copyPluginsValue !== '0' && copyPluginsValue !== 'false');
+const bundle = process.argv.includes('--bundle');
+const shouldCopyPlugins = bundle || (copyPluginsValue !== '0' && copyPluginsValue !== 'false');
 const pluginProfile = (process.env.RIDE_PLUGIN_PROFILE || 'lean').trim().toLowerCase();
 
 // 目标插件目录
@@ -67,6 +70,7 @@ const leanPluginAllowList = new Set([
   'vscode.lua',
   'vscode.make',
   'vscode.markdown',
+  'vscode.markdown-language-features',
   'vscode.markdown-math',
   'vscode.merge-conflict',
   'vscode.npm',
@@ -108,12 +112,16 @@ function parsePluginList(value) {
 const forcedIncludes = parsePluginList(process.env.RIDE_PLUGIN_INCLUDE);
 const forcedExcludes = parsePluginList(process.env.RIDE_PLUGIN_EXCLUDE);
 
-function writeGitKeep() {
-  fs.writeFileSync(path.join(targetPluginsDir, '.gitkeep'), '\n');
+function writeGitKeep(directory) {
+  fs.writeFileSync(path.join(directory, '.gitkeep'), '\n');
 }
 
 // 检查源目录是否存在
 if (!fs.existsSync(sourcePluginsDir)) {
+  if (bundle) {
+    console.error(`Source plugins directory not found: ${sourcePluginsDir}. Run yarn download:plugins from app/.`);
+    process.exit(1);
+  }
   console.warn('⚠ Source plugins directory not found:', sourcePluginsDir);
   console.warn('Plugins will not be included in the Tauri build.');
   console.warn('Make sure to run "yarn download:plugins" from the project root first.');
@@ -121,9 +129,7 @@ if (!fs.existsSync(sourcePluginsDir)) {
 }
 
 if (!shouldCopyPlugins) {
-  fs.rmSync(targetPluginsDir, { recursive: true, force: true });
-  fs.mkdirSync(targetPluginsDir, { recursive: true });
-  writeGitKeep();
+  publishDirectoryAtomic(targetPluginsDir, writeGitKeep);
   console.log('Skipping plugin copy for faster Tauri runs.');
   console.log('Source:', sourcePluginsDir);
   console.log('Target:', targetPluginsDir);
@@ -132,35 +138,8 @@ if (!shouldCopyPlugins) {
   process.exit(0);
 }
 
-// 递归复制目录
-function copyDirectory(source, target) {
-  if (!fs.existsSync(target)) {
-    fs.mkdirSync(target, { recursive: true });
-  }
-
-  const entries = fs.readdirSync(source, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const sourcePath = path.join(source, entry.name);
-    const targetPath = path.join(target, entry.name);
-
-    if (entry.isDirectory()) {
-      copyDirectory(sourcePath, targetPath);
-    } else {
-      fs.copyFileSync(sourcePath, targetPath);
-    }
-  }
-}
-
-function listSourcePlugins() {
-  return fs.readdirSync(sourcePluginsDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map(entry => entry.name)
-    .sort();
-}
-
 function selectPlugins() {
-  const plugins = listSourcePlugins();
+  const plugins = listPluginDirectories(sourcePluginsDir);
   if (pluginProfile === 'full') {
     return plugins.filter(plugin => !forcedExcludes.has(plugin.toLowerCase()));
   }
@@ -179,20 +158,6 @@ function selectPlugins() {
   });
 }
 
-// 统计插件信息
-function countPlugins(dir) {
-  let count = 0;
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    if (entry.isDirectory() && !entry.name.startsWith('.')) {
-      count++;
-    }
-  }
-
-  return count;
-}
-
 // 开始复制
 console.log('Copying VSCode plugins...');
 console.log('Source:', sourcePluginsDir);
@@ -200,16 +165,19 @@ console.log('Target:', targetPluginsDir);
 console.log('Profile:', pluginProfile);
 
 try {
-  fs.rmSync(targetPluginsDir, { recursive: true, force: true });
-  fs.mkdirSync(targetPluginsDir, { recursive: true });
-
   const selectedPlugins = selectPlugins();
-  for (const plugin of selectedPlugins) {
-    copyDirectory(path.join(sourcePluginsDir, plugin), path.join(targetPluginsDir, plugin));
+  if (bundle) {
+    verifyPluginPayload(sourcePluginsDir, selectedPlugins);
   }
-  writeGitKeep();
-
-  const pluginCount = countPlugins(targetPluginsDir);
+  publishDirectoryAtomic(targetPluginsDir, stagingDirectory => {
+    for (const plugin of selectedPlugins) {
+      copyRegularTree(path.join(sourcePluginsDir, plugin), path.join(stagingDirectory, plugin), { includeSourceMaps: true });
+    }
+    if (bundle) {
+      verifyPluginPayload(stagingDirectory);
+    }
+    writeGitKeep(stagingDirectory);
+  });
 
   // 计算目录大小
   function getDirectorySize(dir) {
@@ -233,7 +201,7 @@ try {
   const sizeMB = (totalSize / (1024 * 1024)).toFixed(2);
 
   console.log('✓ Plugins copied successfully!');
-  console.log(`  - ${pluginCount} plugins`);
+  console.log(`  - ${selectedPlugins.length} plugins`);
   console.log(`  - ${sizeMB} MB`);
   console.log(`  - Target: ${targetPluginsDir}`);
   if (pluginProfile === 'lean') {

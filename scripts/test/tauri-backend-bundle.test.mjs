@@ -74,9 +74,11 @@ test('Tauri copies complete frontend and backend trees through bounded atomic pu
   assert.match(helper, /lstatSync/);
   assert.match(helper, /isSymbolicLink\(\)/);
   assert.match(helper, /function publishDirectoryAtomic/);
-  assert.match(frontendCopy, /copyRegularTree\(sourceDir, stagingDirectory/);
-  assert.match(backendCopy, /copyRegularTree\(sourceDir, stagingDirectory/);
-  assert.match(frontendCopy, /includeSourceMaps:\s*process\.env\.RIDE_COPY_SOURCEMAPS === '1'/);
+  const copiesIntoStaging = /publishDirectoryAtomic\(\w+,\s*(\w+)\s*=>\s*\{\s*copyRegularTree\(\w+,\s*\1,/;
+  assert.match(frontendCopy, copiesIntoStaging);
+  assert.match(backendCopy, copiesIntoStaging);
+  assert.match(frontendCopy, /includeSourceMaps = options\.includeSourceMaps \?\? process\.env\.RIDE_COPY_SOURCEMAPS === '1'/);
+  assert.match(frontendCopy, /copyRegularTree\(\w+,\s*\w+,\s*\{\s*includeSourceMaps\s*\}\)/);
   assert.match(backendCopy, /includeSourceMaps:\s*process\.env\.RIDE_COPY_SOURCEMAPS === '1'/);
   assert.doesNotMatch(frontendCopy, /const filesToCopy/);
 });

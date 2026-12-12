@@ -472,7 +472,7 @@ test('artifact creation rejects inherited smoke authority variables', async () =
   }), /RIDE_TAURI_SMOKE_TOKEN/);
 });
 
-test('artifact environment removes inherited CI secrets, retains XAUTHORITY, and tracks redaction values', async () => {
+test('artifact environment removes CI secrets and injected Git config and isolates the desktop config', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-smoke-environment-'));
   const executable = path.join(root, 'R-IDE.exe');
   fs.writeFileSync(executable, 'fixture');
@@ -489,10 +489,18 @@ test('artifact environment removes inherited CI secrets, retains XAUTHORITY, and
       output: path.join(root, 'result.json'),
       timeoutMs: 30_000,
       keepWorkspace: true,
-      sourceEnvironment: { PATH: process.env.PATH ?? '', ...secrets },
+      sourceEnvironment: {
+        PATH: process.env.PATH ?? '',
+        ...secrets,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'core.bare',
+        GIT_CONFIG_VALUE_0: 'true',
+      },
     });
     assert.equal(Object.hasOwn(run.childEnvironment, 'CI_ACCESS_TOKEN'), false);
     assert.equal(Object.hasOwn(run.childEnvironment, 'DB_PASSWORD'), false);
+    assert.equal(Object.keys(run.childEnvironment).some(name => name.startsWith('GIT_CONFIG_')), false);
+    assert.equal(run.childEnvironment.RIDE_CONFIG_DIR, path.join(run.runRoot, 'config'));
     assert.equal(run.childEnvironment.XAUTHORITY, secrets.XAUTHORITY);
     for (const value of Object.values(secrets)) {
       assert.equal(run.sensitiveValues.includes(value), true);
@@ -1030,25 +1038,30 @@ test('CLI redacts explicit executable and worktree paths before run creation', (
   }
 });
 
-test('default log validation rejects sidecar failure text without exposing the token', async () => {
+test('default log validation rejects native sidecar failures and allows forwarded WebView warnings', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-smoke-logs-'));
   const stdoutLogPath = path.join(root, 'stdout.log');
   const stderrLogPath = path.join(root, 'stderr.log');
   fs.writeFileSync(stdoutLogPath, '');
-  fs.writeFileSync(stderrLogPath, 'Failed to start backend: exit code 1\n');
+  const input = {
+    run: { token: 'secret-value' },
+    instances: [{ stdoutLogPath, stderrLogPath, logCapture: { persist: async () => undefined } }],
+  };
   try {
-    await assert.rejects(validatePackagedSmokeLogs({
-      run: { token: 'secret-value' },
-      instances: [{
-        stdoutLogPath,
-        stderrLogPath,
-        logCapture: { persist: async () => undefined },
-      }],
-    }), error => {
-      assert.match(error.message, /Backend sidecar failed/);
-      assert.doesNotMatch(error.message, /secret-value/);
-      return true;
-    });
+    fs.writeFileSync(stderrLogPath, '[WARN ride_tauri::sidecar] Backend stderr: root WARN IPC custom protocol failed, using postMessage\n');
+    await validatePackagedSmokeLogs(input);
+    for (const line of [
+      'Failed to start backend: exit code 1',
+      '[ERROR ride_tauri::sidecar] Backend process exited before ready',
+      'sidecar launch failed',
+    ]) {
+      fs.writeFileSync(stderrLogPath, line + '\n');
+      await assert.rejects(validatePackagedSmokeLogs(input), error => {
+        assert.match(error.message, /Backend sidecar failed/);
+        assert.doesNotMatch(error.message, /secret-value/);
+        return true;
+      });
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

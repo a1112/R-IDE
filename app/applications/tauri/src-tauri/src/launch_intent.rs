@@ -30,6 +30,12 @@ pub struct LaunchIntent {
     pub source: LaunchSource,
     pub workspace: PathBuf,
     pub files: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "implicit_workspace")]
+    pub explicit_workspace: bool,
+}
+
+fn implicit_workspace(explicit: &bool) -> bool {
+    !*explicit
 }
 
 fn serialize_launch_intent_id<S>(id: &u64, serializer: S) -> Result<S::Ok, S::Error>
@@ -510,11 +516,11 @@ pub fn parse_args(
     let mut args = args.into_iter();
     args.next()?;
 
-    let files = args
-        .filter_map(|argument| path_from_argument(&argument, cwd))
-        .collect();
-
-    build_intent(files, source, next_id)
+    build_intent(
+        args.filter_map(|argument| path_from_argument(&argument, cwd)),
+        source,
+        next_id,
+    )
 }
 
 pub fn parse_opened_urls(
@@ -525,31 +531,34 @@ pub fn parse_opened_urls(
     if next_id == 0 {
         return None;
     }
-    let files = urls.iter().filter_map(path_from_file_url).collect();
-
-    build_intent(files, source, next_id)
+    build_intent(urls.iter().filter_map(path_from_file_url), source, next_id)
 }
 
-fn path_from_argument(argument: &OsStr, cwd: &Path) -> Option<PathBuf> {
+enum ResolvedLaunchPath {
+    Directory(PathBuf),
+    File(PathBuf),
+}
+
+fn path_from_argument(argument: &OsStr, cwd: &Path) -> Option<ResolvedLaunchPath> {
     if contains_nul(argument) {
         return None;
     }
 
     let path = Path::new(argument);
     if path.is_absolute() {
-        return resolve_existing_file(path.to_path_buf());
+        return resolve_existing_path(path.to_path_buf());
     }
 
     #[cfg(windows)]
     match drive_relative_path(path, cwd) {
-        DriveRelativePath::Resolved(path) => return resolve_existing_file(path),
+        DriveRelativePath::Resolved(path) => return resolve_existing_path(path),
         DriveRelativePath::Invalid => return None,
         DriveRelativePath::NotDriveRelative => {}
     }
 
     if let Some(native_path) = native_path_against_cwd(path, cwd) {
         if std::fs::metadata(&native_path).is_ok() {
-            return resolve_existing_file(native_path);
+            return resolve_existing_path(native_path);
         }
     }
     if is_flag(argument) {
@@ -628,7 +637,7 @@ fn native_path_against_cwd(path: &Path, cwd: &Path) -> Option<PathBuf> {
     Some(cwd.join(path))
 }
 
-fn path_from_file_url(url: &tauri::Url) -> Option<PathBuf> {
+fn path_from_file_url(url: &tauri::Url) -> Option<ResolvedLaunchPath> {
     if !has_local_file_host(url) {
         return None;
     }
@@ -637,7 +646,7 @@ fn path_from_file_url(url: &tauri::Url) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
-    resolve_existing_file(path)
+    resolve_existing_path(path)
 }
 
 fn has_local_file_host(url: &tauri::Url) -> bool {
@@ -647,7 +656,7 @@ fn has_local_file_host(url: &tauri::Url) -> bool {
             .is_none_or(|host| host.is_empty() || host.eq_ignore_ascii_case("localhost"))
 }
 
-fn resolve_existing_file(path: PathBuf) -> Option<PathBuf> {
+fn resolve_existing_path(path: PathBuf) -> Option<ResolvedLaunchPath> {
     if contains_nul(path.as_os_str()) {
         return None;
     }
@@ -661,10 +670,15 @@ fn resolve_existing_file(path: PathBuf) -> Option<PathBuf> {
     // file URI authority in Theia, so keep the canonical path in normal
     // Win32 form at the native/frontend boundary.
     let canonical = dunce::canonicalize(path).ok()?;
-    if !canonical.is_file() || canonical.to_str().is_none() {
-        return None;
+    canonical.to_str()?;
+    let metadata = std::fs::metadata(&canonical).ok()?;
+    if metadata.is_dir() {
+        Some(ResolvedLaunchPath::Directory(canonical))
+    } else if metadata.is_file() {
+        Some(ResolvedLaunchPath::File(canonical))
+    } else {
+        None
     }
-    Some(canonical)
 }
 
 fn parent_traversal_crosses_non_directory(path: &Path) -> bool {
@@ -681,36 +695,55 @@ fn parent_traversal_crosses_non_directory(path: &Path) -> bool {
     false
 }
 
-fn build_intent(paths: Vec<PathBuf>, source: LaunchSource, next_id: u64) -> Option<LaunchIntent> {
-    let mut files: Vec<PathBuf> = Vec::with_capacity(paths.len());
-    let mut seen = HashSet::with_capacity(paths.len());
-    for path in paths {
-        if seen.insert(path.clone()) {
-            files.push(path);
+fn build_intent(
+    mut paths: impl Iterator<Item = ResolvedLaunchPath>,
+    source: LaunchSource,
+    next_id: u64,
+) -> Option<LaunchIntent> {
+    let (workspace, explicit_workspace, first_file) = match paths.next()? {
+        ResolvedLaunchPath::Directory(workspace) => (workspace, true, None),
+        ResolvedLaunchPath::File(workspace)
+            if matches!(
+                workspace.extension().and_then(OsStr::to_str),
+                Some("code-workspace" | "theia-workspace")
+            ) =>
+        {
+            return Some(LaunchIntent {
+                id: next_id,
+                source,
+                workspace,
+                files: Vec::new(),
+                explicit_workspace: true,
+            });
+        }
+        ResolvedLaunchPath::File(file) => (file.parent()?.to_path_buf(), false, Some(file)),
+    };
+    let later_files = paths.filter_map(|candidate| match candidate {
+        ResolvedLaunchPath::File(file) => Some(file),
+        ResolvedLaunchPath::Directory(_) => None,
+    });
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
+    for file in first_file.into_iter().chain(later_files) {
+        // Explicit folders define the project boundary. Existing files-only
+        // launches still derive their workspace from their first file.
+        if (!explicit_workspace || file.starts_with(&workspace)) && seen.insert(file.clone()) {
+            files.push(file);
         }
     }
 
-    let workspace = files.first()?.parent()?.to_path_buf();
     Some(LaunchIntent {
         id: next_id,
         source,
         workspace,
         files,
+        explicit_workspace,
     })
 }
 
 fn is_flag(argument: &OsStr) -> bool {
     let text = argument.to_string_lossy();
-    if text.starts_with('-') {
-        return true;
-    }
-
-    #[cfg(windows)]
-    if text.starts_with('/') && !text.starts_with("//") {
-        return true;
-    }
-
-    false
+    text.starts_with('-') || (cfg!(windows) && text.starts_with('/') && !text.starts_with("//"))
 }
 
 #[cfg(unix)]
@@ -742,6 +775,7 @@ mod tests {
             source: LaunchSource::Initial,
             workspace: PathBuf::from(format!("workspace-{id}")),
             files: vec![PathBuf::from(format!("file-{id}.R"))],
+            explicit_workspace: false,
         }
     }
 

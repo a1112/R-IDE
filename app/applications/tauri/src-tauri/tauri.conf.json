@@ -37,9 +37,9 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "icons/icon.icns",
-      "icons/icon.ico",
-      "icons/512x512.png"
+      "icons/ride-monogram/icon.icns",
+      "icons/ride-monogram/icon.ico",
+      "icons/ride-monogram/512x512.png"
     ],
     "fileAssociations": [
       {

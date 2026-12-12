@@ -26,6 +26,7 @@
   "theiaExtensions": [
     {
       "frontend": "lib/browser/theia-ide-frontend-module",
+      "frontendPreload": "lib/browser/ride-session-preload",
       "electronMain": "lib/electron-main/theia-ide-main-module"
     }
   ],

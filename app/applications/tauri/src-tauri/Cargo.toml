@@ -42,8 +42,11 @@ tauri-plugin-single-instance = "2.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.4"
-window-vibrancy = "0.6.0"
-
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSAccessibility", "NSBox", "NSColor", "NSGlassEffectView", "NSGraphics", "NSResponder", "NSScreen",
+    "NSUserInterfaceItemIdentification", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation",
+] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

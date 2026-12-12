@@ -51,7 +51,8 @@ const MAX_TIMEOUT_MS = 300_000;
 const POLL_MS = 50;
 const EXTERNAL_COMMAND_TIMEOUT_MS = 10_000;
 const EXTERNAL_COMMAND_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
-const SIDECAR_FAILURE_PATTERN = /(?:Failed to start backend|Backend process exited before ready|sidecar[^\r\n]*fail)/iu;
+const SIDECAR_FAILURE_PATTERN = /(?:Failed to start backend|Backend process exited before ready|sidecar(?:\]|:)?\s+(?:(?:launch|startup)\s+)?fail)/iu;
+const GIT_CONFIG_INJECTION_KEY = /^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$/i;
 const FAILURE_SCHEMA = 'ride.tauri-packaged-smoke-runner-failure';
 const OWNER_SCHEMA = 'ride.tauri-packaged-smoke-owner';
 const OWNER_FILE = '.ride-tauri-packaged-smoke-owner.json';
@@ -238,6 +239,13 @@ export async function createSmokeRunArtifacts({
       sourceEnvironment,
       path.join(authorityDirectory, 'startup-unused.json'),
     );
+    // The generic redactor can remove GIT_CONFIG_KEY_* while keeping the
+    // count. Strip the complete injected configuration for this fixture.
+    for (const name of Object.keys(preparedSourceEnvironment.environment)) {
+      if (GIT_CONFIG_INJECTION_KEY.test(name)) {
+        delete preparedSourceEnvironment.environment[name];
+      }
+    }
     initializeGitWorkspace(workspace, definition.files, preparedSourceEnvironment.environment);
     const spec = validateSmokeSpec({
       schema: 'ride.tauri-packaged-smoke-spec',
@@ -260,6 +268,7 @@ export async function createSmokeRunArtifacts({
     };
     const childEnvironment = {
       ...preparedSourceEnvironment.environment,
+      RIDE_CONFIG_DIR: preparedSourceEnvironment.environment.RIDE_CONFIG_DIR || path.join(runRoot, 'config'),
       ...smokeEnvironment,
     };
     return {

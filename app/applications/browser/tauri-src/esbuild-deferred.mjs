@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -234,12 +235,50 @@ function createModuleScriptPlugin(baseDirectory, outdir) {
                     return;
                 }
                 const source = await fs.promises.readFile(indexPath, 'utf8');
-                const patched = ensureModuleScript(source);
+                const outputs = result.metafile?.outputs ?? {};
+                const bundlePath = path.join(path.dirname(indexPath), 'bundle.js');
+                const bundle = Object.entries(outputs).find(([name]) =>
+                    path.resolve(baseDirectory, name) === bundlePath)?.[1];
+                // Leave HTTP/1 connections available for CSS and the backend session.
+                // The two largest static imports account for most of the shared JS.
+                const chunks = (bundle?.imports ?? [])
+                    .filter(item => item.kind === 'import-statement' && !item.external && outputs[item.path])
+                    .sort((a, b) => outputs[b.path].bytes - outputs[a.path].bytes)
+                    .slice(0, 2)
+                    .map(item => path.relative(path.dirname(indexPath), path.resolve(baseDirectory, item.path)).replaceAll('\\', '/'))
+                    .filter(name => /^chunks\/[\w.-]+\.js$/.test(name));
+                const gated = Object.entries(bundle?.inputs ?? {}).some(([name, detail]) =>
+                    detail.bytesInOutput > 0 && normalizeBuildPath(name).endsWith('/theia-ide-product-ext/lib/browser/ride-session-preload.js'));
+                const patched = ensureModuleScript(source, chunks, gated);
                 if (patched !== source) {
                     await fs.promises.writeFile(indexPath, patched);
                 }
             });
         }
+    };
+}
+
+function createMacFontWidthPlugin() {
+    const reader = /[/\\]@theia[/\\]monaco-editor-core[/\\]esm[/\\]vs[/\\]editor[/\\]browser[/\\]config[/\\]charWidthReader\.js$/;
+    const entry = 'export function readCharWidths(targetWindow, bareFontInfo, requests) {';
+    const helperPath = fileURLToPath(new URL('./ride-mac-font-widths.mjs', import.meta.url));
+    return {
+        name: 'ride-macos-font-widths',
+        setup(build) {
+            build.onLoad({ filter: reader }, async args => {
+                const source = await fs.promises.readFile(args.path, 'utf8');
+                if (source.split(entry).length !== 2) {
+                    throw new Error('The Monaco character width entry point changed.');
+                }
+                const guarded = entry + '\n' +
+                    '    if (readRideMacFontWidths(targetWindow, bareFontInfo, requests)) { return; }';
+                return {
+                    contents: `import { readRideMacFontWidths } from ${JSON.stringify(helperPath)};\n` + source.replace(entry, guarded),
+                    resolveDir: path.dirname(args.path),
+                    loader: 'js',
+                };
+            });
+        },
     };
 }
 
@@ -269,6 +308,7 @@ export function createTauriBrowserBuildPlans(browserOptions, profileManifest, ba
         plugins: [
             ...(Object.keys(aliases).length > 0 ? [createDeferredFrontendAliasPlugin(aliases)] : []),
             ...(auditDateFnsImports ? [createDateFnsImportContractPlugin(baseDirectory)] : []),
+            createMacFontWidthPlugin(),
             ...(browserOptions.plugins ?? []),
             createModuleScriptPlugin(baseDirectory, browserOptions.outdir),
         ],
@@ -283,8 +323,8 @@ export function createTauriBrowserBuildPlans(browserOptions, profileManifest, ba
     return { main, classic };
 }
 
-export function ensureModuleScript(html) {
-    const bundleScript = /<script\s+type=["'](?:text\/javascript|module)["']\s+src=["']\.\/bundle\.js["']\s+charset=["']utf-8["']><\/script>/g;
+export function ensureModuleScript(html, chunks = [], gated = false) {
+    const bundleScript = /<script\s+type=["'](?:text\/javascript|module)["']\s+src=["']\.\/bundle\.js["']\s+charset=["']utf-8["'](?: data-ride-session-preload)?><\/script>/g;
     const matches = html.match(bundleScript) ?? [];
     if (matches.length === 0) {
         throw new Error('Generated frontend HTML is missing the bundle script.');
@@ -292,5 +332,8 @@ export function ensureModuleScript(html) {
     if (matches.length !== 1) {
         throw new Error('Generated frontend HTML must contain exactly one bundle script.');
     }
-    return html.replace(bundleScript, '<script type="module" src="./bundle.js" charset="utf-8"></script>');
+    const result = html.replace(bundleScript, `<script type="module" src="./bundle.js" charset="utf-8"${gated ? ' data-ride-session-preload' : ''}></script>`)
+        .replace(/  <link data-ride-preload rel="modulepreload" href="\.\/chunks\/[\w.-]+\.js">\n/g, '');
+    const links = chunks.map(name => `  <link data-ride-preload rel="modulepreload" href="./${name}">\n`).join('');
+    return result.replace('</head>', `${links}</head>`);
 }

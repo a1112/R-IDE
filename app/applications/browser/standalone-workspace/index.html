@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>R-IDE 工作区</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+    body { margin: 0; }
+    main { box-sizing: border-box; width: min(100%, 58rem); margin: 0 auto; padding: 2rem 1.25rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+    form, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+    input, button, textarea { box-sizing: border-box; font: inherit; padding: .55rem .7rem; }
+    input { flex: 1; min-width: 11rem; }
+    textarea { display: block; width: 100%; min-height: 20rem; margin: .45rem 0 .75rem; font: .94rem ui-monospace, monospace; tab-size: 4; }
+    .content-label { display: block; margin-top: 1rem; }
+    #status { margin-left: .15rem; }
+  </style>
+  <script src="/client.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 id="workspace-name">R-IDE 工作区</h1>
+    <form id="open-file">
+      <label for="file-path">相对路径</label>
+      <input id="file-path" type="text" autocomplete="off" required disabled>
+      <button type="submit" disabled>打开文件</button>
+    </form>
+    <label for="file-content" class="content-label">文件内容</label>
+    <textarea id="file-content" spellcheck="false" readonly></textarea>
+    <div class="actions">
+      <button id="save-file" type="button" disabled>保存</button>
+      <button id="refresh-file" type="button" disabled>重新读取</button>
+      <output id="status" role="status" data-state="loading">正在连接工作区</output>
+    </div>
+  </main>
+</body>
+</html>

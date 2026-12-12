@@ -21,6 +21,8 @@ yarn install
 yarn build
 ```
 
+Start the [standalone workspace and RPC client](docs/standalone-workspace.md) to open a local folder and read or save a file from a browser or a Node process without starting the desktop shell.
+
 Run the prototype from `prototype/`:
 
 ```sh

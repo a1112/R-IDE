@@ -9,6 +9,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const requiredPluginWebviewFiles = ['index.html', 'main.js', 'host.js', 'service-worker.js', 'fake.html'];
+
 function assertSafeEntryName(name) {
   if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
     throw new Error(`Refusing unsafe build entry name: ${name}`);
@@ -167,7 +169,7 @@ function rewriteDesktopHtml(source) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
-    "connect-src 'self' data: http: https: ws: wss:",
+    "connect-src 'self' data: http: https: ws: wss: ipc://localhost",
     "worker-src 'self' blob:",
     "frame-src 'self' http: https:",
     "object-src 'none'",
@@ -176,22 +178,22 @@ function rewriteDesktopHtml(source) {
   ].join('; ');
   const cspMeta = `  <meta http-equiv="Content-Security-Policy" content="${csp}">\n`;
   const localeScript = '    <script type="text/javascript" src="./ride-bootstrap.js" charset="utf-8"></script>\n';
-  const afterBundleScript = '<script type="module" src="./ride-after-bundle.js" charset="utf-8"></script>';
+  const frontendScript = '<script type="module" src="./ride-frontend.js" charset="utf-8"></script>';
 
   html = html.replace(
     /\s*<script>\s*if \(document\.head\)[\s\S]*?<\/script\b[^>]*>/,
     '',
   );
-  if (!/<\/head>/i.test(html)) {
-    throw new Error('Frontend index.html does not contain a closing head tag.');
+  if (!/<head\b[^>]*>/i.test(html) || !/<\/head>/i.test(html)) {
+    throw new Error('Frontend index.html does not contain a complete head element.');
   }
-  html = html.replace(/<\/head>/i, `${cspMeta}</head>`);
-  const bundleScript = /([ \t]*)<script\b((?=[^>]*\ssrc\s*=\s*["']\.\/bundle\.js["'])[^>]*)><\/script\b[^>]*>/i;
+  html = html.replace(/<head\b[^>]*>/i, head => `${head}\n${cspMeta}  <link rel="modulepreload" href="./bundle.js">\n`);
+  const bundleScript = /([ \t]*)<script\b(?=[^>]*\ssrc\s*=\s*["']\.\/bundle\.js["'])[^>]*><\/script\b[^>]*>/i;
   if (!bundleScript.test(html)) {
     throw new Error('Frontend index.html does not contain the bundle.js script tag.');
   }
-  html = html.replace(bundleScript, (_match, indent, attributes) =>
-    `${localeScript}${indent}<script${attributes}></script>\n${indent}${afterBundleScript}`
+  html = html.replace(bundleScript, (_match, indent) =>
+    `${localeScript}${indent}${frontendScript}`
   );
   for (const script of html.matchAll(/<script\b([^>]*)>[\s\S]*?<\/script\b[^>]*>/gi)) {
     if (!/(?:^|\s)src\s*=/i.test(script[1])) {
@@ -347,6 +349,7 @@ module.exports = {
   canonicalDigest,
   copyRegularTree,
   publishDirectoryAtomic,
+  requiredPluginWebviewFiles,
   rewriteDesktopHtml,
   validatePackagedProfileAssets,
 };

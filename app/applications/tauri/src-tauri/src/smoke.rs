@@ -567,10 +567,11 @@ impl SmokeProtocol {
 
     pub fn record_document_lifecycle(&self, window_label: &str) {
         if window_label == "main" {
-            let _ = self.document_lifecycle_count.fetch_update(
+            crate::increment_saturating_counter(
+                &self.document_lifecycle_count,
+                MAX_SAFE_INTEGER,
                 Ordering::AcqRel,
                 Ordering::Acquire,
-                |count| Some(count.saturating_add(1).min(MAX_SAFE_INTEGER)),
             );
         }
     }
@@ -2857,6 +2858,19 @@ mod tests {
     use std::io::Cursor;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn document_lifecycle_count_saturates_at_the_javascript_safe_limit() {
+        let protocol = SmokeProtocol::disabled();
+        protocol
+            .document_lifecycle_count
+            .store(MAX_SAFE_INTEGER - 1, Ordering::Relaxed);
+
+        protocol.record_document_lifecycle("main");
+        assert_eq!(protocol.document_lifecycle_count(), MAX_SAFE_INTEGER);
+        protocol.record_document_lifecycle("main");
+        assert_eq!(protocol.document_lifecycle_count(), MAX_SAFE_INTEGER);
+    }
 
     #[test]
     fn passed_native_observation_requires_the_current_owned_root_to_be_alive() {

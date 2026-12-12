@@ -253,6 +253,21 @@ fn configure_smoke_environment(command: &mut impl BackendChildEnvironment, app_h
     }
 }
 
+fn configure_backend_hosts(
+    command: &mut impl BackendChildEnvironment,
+    publisher: &BackendReadinessPublisher,
+) {
+    if let Some(public_authority) = publisher.theia_hosts() {
+        command.set_environment("THEIA_HOSTS", &public_authority);
+        #[cfg(target_os = "macos")]
+        if let Some(endpoint) =
+            crate::startup_gateway::plugin_webview_host_pattern(&public_authority)
+        {
+            command.set_environment("THEIA_WEBVIEW_EXTERNAL_ENDPOINT", &endpoint);
+        }
+    }
+}
+
 pub(crate) fn resolve_runtime_paths(app_handle: &AppHandle) -> Result<RuntimePaths, String> {
     let state = app_handle.state::<crate::AppState>();
     state
@@ -343,6 +358,17 @@ fn get_backend_script(paths: &RuntimePaths) -> PathBuf {
     }
 
     paths.backend_script()
+}
+
+fn backend_node_arguments(script: &Path) -> Vec<std::ffi::OsString> {
+    let mut args = Vec::new();
+    let preload = script.with_file_name("ride-node-preload.cjs");
+    if std::env::var_os("RIDE_BACKEND_PATH").is_none() && preload.is_file() {
+        args.push("--require".into());
+        args.push(preload.into_os_string());
+    }
+    args.push(script.as_os_str().to_owned());
+    args
 }
 
 /// 后端运行配置
@@ -479,6 +505,9 @@ fn get_frontend_dir(paths: &RuntimePaths) -> Option<PathBuf> {
 }
 
 fn announce_backend_port(app_handle: &AppHandle, port: u16, publisher: &BackendReadinessPublisher) {
+    if matches!(publisher, BackendReadinessPublisher::Gateway { .. }) {
+        return;
+    }
     let locale = system_locale();
     if let Err(error) = publisher.dispatch_readiness_navigation(port, locale.as_deref(), |url| {
         let _ = app_handle.emit("backend-ready", port);
@@ -866,7 +895,7 @@ fn backend_child_path_from(paths: String) -> String {
     }
 }
 
-fn node_runtime_path(path: &Path) -> PathBuf {
+pub(crate) fn node_runtime_path(path: &Path) -> PathBuf {
     // Tauri canonicalizes packaged resource paths with Windows' verbatim
     // prefix. Node 24 treats a `\\?\C:\...` entry script as `C:` and exits
     // before loading JavaScript, so keep verbatim paths inside Rust and
@@ -1394,7 +1423,7 @@ async fn start_node_backend_process(
 
     let mut command = CommandBuilder::new(&config.node_exe);
     configure_smoke_environment(&mut command, app_handle);
-    command.arg(&script_path);
+    command.args(backend_node_arguments(&script_path));
     command.arg("--log-level=info");
     command.arg(format!("--port={BACKEND_PORT}"));
     command.arg("--hostname=127.0.0.1");
@@ -1424,9 +1453,7 @@ async fn start_node_backend_process(
     );
     command.env("NODE_ENV", "production");
     command.env("THEIA_CONFIG_DIR", config_dir.to_string_lossy().to_string());
-    if let Some(public_authority) = publisher.theia_hosts() {
-        command.env("THEIA_HOSTS", public_authority);
-    }
+    configure_backend_hosts(&mut command, &publisher);
 
     let mut child = pair
         .slave
@@ -1659,7 +1686,7 @@ async fn start_node_backend_process(
 
     let mut command = CommandBuilder::new(&config.node_exe);
     configure_smoke_environment(&mut command, app_handle);
-    command.arg(&script_path);
+    command.args(backend_node_arguments(&script_path));
     command.arg("--log-level=info");
     command.arg(format!("--port={BACKEND_PORT}"));
     command.arg("--hostname=127.0.0.1");
@@ -1689,9 +1716,7 @@ async fn start_node_backend_process(
     );
     command.env("NODE_ENV", "production");
     command.env("THEIA_CONFIG_DIR", config_dir.to_string_lossy().to_string());
-    if let Some(public_authority) = publisher.theia_hosts() {
-        command.env("THEIA_HOSTS", public_authority);
-    }
+    configure_backend_hosts(&mut command, &publisher);
 
     let mut child = pair
         .slave
@@ -2260,7 +2285,7 @@ async fn start_backend_direct_process(
     let mut command = Command::new(&config.node_exe);
     configure_smoke_environment(&mut command, app_handle);
     if config.use_node {
-        command.arg(&script_path);
+        command.args(backend_node_arguments(&script_path));
     }
     command
         .arg("--log-level=info")
@@ -2281,9 +2306,7 @@ async fn start_backend_direct_process(
     command.args(launch_plan.arguments());
     command.env("NODE_ENV", "production");
     command.env("THEIA_CONFIG_DIR", config_dir);
-    if let Some(public_authority) = publisher.theia_hosts() {
-        command.env("THEIA_HOSTS", public_authority);
-    }
+    configure_backend_hosts(&mut command, &publisher);
     if let Some(frontend_dir) = frontend_dir {
         command.env("RIDE_FRONTEND_DIR", frontend_dir);
     }
@@ -2731,9 +2754,7 @@ pub async fn start_backend_process(
 }
 
 fn increment_backend_spawn_count(counter: &std::sync::atomic::AtomicU64) {
-    let _ = counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-        Some(count.saturating_add(1))
-    });
+    crate::increment_saturating_counter(counter, u64::MAX, Ordering::Relaxed, Ordering::Relaxed);
 }
 
 fn set_backend_ready_pid_if_accepted(ready_pid: &Mutex<Option<u32>>, pid: u32, accepted: bool) {

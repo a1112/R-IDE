@@ -7,7 +7,10 @@
  * SPDX-License-Identifier: MIT
  ********************************************************************************/
 
+import { isOSX } from '@theia/core/lib/common';
+import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { TerminalFrontendContribution } from '@theia/terminal/lib/browser/terminal-frontend-contribution';
+import { TerminalWidgetImpl } from '@theia/terminal/lib/browser/terminal-widget-impl';
 import { injectable, interfaces } from '@theia/core/shared/inversify';
 import { isTauri as isTauriRuntime } from '@tauri-apps/api/core';
 import {
@@ -30,6 +33,22 @@ export function bindRideTerminalFrontendContribution(
         TerminalFrontendContribution,
         RideTerminalFrontendContribution
     );
+    if (isOSX && isTauriRuntime() && isBound(TerminalWidget)) {
+        rebind(TerminalWidget).to(RideMacTerminalWidget).inTransientScope();
+    }
+}
+
+@injectable()
+class RideMacTerminalWidget extends TerminalWidgetImpl {
+    protected override init(): void {
+        super.init();
+        this.term.options.allowTransparency = true;
+        const applyGlassTheme = (): void => {
+            this.term.options.theme = { ...this.themeService.theme, background: '#00000000' };
+        };
+        applyGlassTheme();
+        this.toDispose.push(this.themeService.onDidChange(applyGlassTheme));
+    }
 }
 
 @injectable()

@@ -7,12 +7,16 @@
  * SPDX-License-Identifier: MIT
  ********************************************************************************/
 
-import { ApplicationShell, open, OpenerService, WidgetManager } from '@theia/core/lib/browser';
+import { ApplicationShell, BoxLayout, BoxPanel, open, OpenerService, SplitPanel, TheiaSplitPanel, Widget, WidgetManager } from '@theia/core/lib/browser';
+import { CommonCommands } from '@theia/core/lib/browser/common-frontend-contribution';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
+import { ThemeService } from '@theia/core/lib/browser/theming';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
-import { CommandContribution, CommandRegistry, CommandService, nls } from '@theia/core/lib/common';
+import { CommandContribution, CommandRegistry, CommandService, environment, nls } from '@theia/core/lib/common';
+import { getThemeMode } from '@theia/core/lib/common/theme';
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import {
     getRideMainMenu,
@@ -42,12 +46,22 @@ interface RideChromeSwitchAction {
     rank?: number;
 }
 
+const LEFT_VIEW_IDS = {
+    explorer: 'explorer-view-container',
+    search: 'search-view-container',
+    sourceControl: 'scm-view-container',
+    runAndDebug: 'debug',
+    extensions: 'vsx-extensions-view-container',
+    testExplorer: 'test-view-container'
+} as const;
+
 @injectable()
 export class RideWorkbenchContribution implements FrontendApplicationContribution, CommandContribution {
 
     protected readonly nativeChrome = new RideNativeChrome();
 
     protected fallbackMenu?: HTMLElement;
+    protected fallbackMenuAnchor?: HTMLElement;
 
     @inject(CommandService)
     protected readonly commandService: CommandService;
@@ -70,25 +84,38 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
     @inject(WindowService)
     protected readonly windowService: WindowService;
 
+    @inject(ThemeService)
+    protected readonly themeService: ThemeService;
+
     onStart(): void {
         document.body.dataset.productShell = 'r-ide';
         document.body.dataset.rideRuntime = this.nativeChrome.isTauri ? 'tauri' : 'browser';
         document.body.dataset.ridePlatform = this.nativeChrome.platform;
+        document.body.dataset.rideWorkbenchLayout = environment.electron.is() ? 'top-panel' : 'continuous';
+        if (this.nativeChrome.isTauri && this.nativeChrome.platform === 'macos') {
+            const applyGlassTheme = (): void => {
+                const mode = getThemeMode(this.themeService.getCurrentTheme().type);
+                document.body.dataset.rideGlassTheme = mode;
+                void this.nativeChrome.setMacosGlassTheme(mode === 'light');
+            };
+            applyGlassTheme();
+            this.themeService.onDidColorThemeChange(applyGlassTheme);
+        }
         this.applyRideLanguage();
         this.nativeChrome.listenForNativeMenuCommands(command => this.handleMenuCommand(command)).catch(console.warn);
-        this.installTopChromeWhenReady();
+        if (!environment.electron.is()) {
+            this.installWorkbenchControls();
+        }
         this.applicationState.onStateChanged(state => {
             if (state === 'attached_shell' || state === 'initialized_layout') {
                 this.releaseStartupOverlay();
-                this.installTopChrome();
+                this.installWorkbenchControls();
                 this.applyRideLanguage();
             }
         });
-        this.applicationState.reachedState('initialized_layout').then(() => this.installTopChromeWhenReady());
         this.applicationState.reachedState('ready').then(() => {
             this.releaseStartupOverlay();
-            this.installTopChromeWhenReady();
-            this.nativeChrome.notifyFrontendReady(this.getRideLanguage()).catch(console.warn);
+            this.installWorkbenchControls();
             if (this.shouldRestoreDemoWorkbench()) {
                 this.restoreDemoWorkbench().catch(console.warn);
                 window.setTimeout(() => this.restoreDemoWorkbench().catch(console.warn), 1500);
@@ -119,26 +146,10 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         });
     }
 
-    protected installTopChromeWhenReady(attempts = 40): void {
-        this.installTopChrome();
-        this.applyRideLanguage();
-        const chromeReady = !!document.querySelector('.ride-brand') && !!document.getElementById('theia:menubar');
-        if (!chromeReady && attempts > 0) {
-            window.setTimeout(() => this.installTopChromeWhenReady(attempts - 1), 250);
-        }
-    }
-
-    protected installTopChrome(): void {
-        const topPanel = document.getElementById('theia-top-panel');
-        if (!topPanel || topPanel.querySelector('.ride-brand')) {
+    protected installWorkbenchControls(): void {
+        if (this.shell.node.querySelector('.ride-brand') || (environment.electron.is() && !this.shell.node.isConnected)) {
             return;
         }
-
-        this.releaseStartupOverlay();
-        topPanel.classList.add('ride-window-drag-surface');
-        topPanel.setAttribute('data-tauri-drag-region', '');
-        topPanel.addEventListener('mousedown', event => this.nativeChrome.startWindowDrag(event));
-        topPanel.addEventListener('dblclick', event => this.toggleWindowFromChrome(event));
 
         const brand = document.createElement('button');
         brand.type = 'button';
@@ -149,27 +160,21 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         brand.appendChild(this.createIcon('codicon-menu'));
         brand.addEventListener('click', event => this.openMainMenu(event, brand));
 
-        const leftSidebarControl = this.createPanelSplitButton({
-            containerClass: 'ride-left-sidebar-control',
-            iconClass: 'codicon-layout-sidebar-left',
-            label: this.t('toggleLeftSidebar'),
-            menuLabel: this.t('selectLeftSidebarMenu'),
-            toggleCommand: 'core.toggle.left.panel',
-            switchKind: 'left'
-        });
-
         const commandCenter = document.createElement('button');
         commandCenter.type = 'button';
         commandCenter.className = 'ride-command-center';
         commandCenter.setAttribute('data-no-drag', 'true');
         commandCenter.setAttribute('aria-label', this.t('openCommandPalette'));
         commandCenter.appendChild(this.createIcon('codicon-search'));
-        commandCenter.addEventListener('click', () => this.execute('workbench.action.showCommands'));
+        const searchCommand = environment.electron.is() ? 'workbench.action.showCommands' : 'file-search.openFile';
+        commandCenter.addEventListener('click', () => this.execute(searchCommand));
 
         const runButton = document.createElement('button');
         runButton.type = 'button';
         runButton.className = 'ride-run-button';
         runButton.setAttribute('data-no-drag', 'true');
+        runButton.setAttribute('aria-label', this.t('run'));
+        runButton.title = this.t('run');
         const runLabel = document.createElement('span');
         runLabel.className = 'ride-run-label';
         runLabel.textContent = this.t('run');
@@ -202,6 +207,30 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         );
 
         const windowControls = this.createWindowControls();
+        if (!environment.electron.is()) {
+            const terminal = this.createIconButton('codicon-terminal', this.t('terminal'));
+            terminal.classList.add('ride-terminal-control');
+            terminal.addEventListener('click', () => this.toggleWorkbenchTerminal().catch(console.warn));
+            const rightSidebar = this.createIconButton('codicon-layout-sidebar-right', this.t('toggleRightSidebar'), 'core.toggle.right.panel');
+            rightSidebar.classList.add('ride-right-panel-control');
+            const rightTabBar = this.shell.rightPanelHandler.tabBar;
+            const updateRightSidebar = () => rightSidebar.setAttribute('aria-pressed', String(Boolean(rightTabBar.currentTitle)));
+            rightTabBar.currentChanged.connect(updateRightSidebar);
+            this.shell.disposed.connect(() => rightTabBar.currentChanged.disconnect(updateRightSidebar));
+            updateRightSidebar();
+            layoutActions.replaceChildren(terminal, rightSidebar);
+            this.installWideWorkbench(windowControls, brand, commandCenter, runButton, layoutActions);
+            return;
+        }
+        const leftSidebarControl = this.createPanelSplitButton({
+            containerClass: 'ride-left-sidebar-control',
+            iconClass: 'codicon-layout-sidebar-left',
+            label: this.t('toggleLeftSidebar'),
+            menuLabel: this.t('selectLeftSidebarMenu'),
+            toggleCommand: 'core.toggle.left.panel',
+            switchKind: 'left'
+        });
+        const topPanel = this.shell.topPanel.node;
         if (windowControls.dataset.placement === 'left') {
             topPanel.prepend(windowControls, brand, leftSidebarControl);
             topPanel.append(commandCenter, runButton, layoutActions);
@@ -211,8 +240,254 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         }
     }
 
+    protected installWideWorkbench(
+        windowControls: HTMLElement,
+        brand: HTMLButtonElement,
+        commandCenter: HTMLButtonElement,
+        runButton: HTMLButtonElement,
+        layoutActions: HTMLElement
+    ): void {
+        const left = this.shell.leftPanelHandler.container;
+        const center = left.parent;
+        const root = this.shell.layout;
+        const leftLayout = left.layout;
+        if (!(root instanceof BoxLayout) || !(center instanceof SplitPanel) || !(leftLayout instanceof BoxLayout)) {
+            throw new Error('Cannot attach R-IDE controls to the Theia workbench layout.');
+        }
+        const statusBar = root.widgets.find(widget => widget.id === 'theia-statusBar');
+        const toolbar = root.widgets.find(widget => widget.id === 'main-toolbar');
+        if (!statusBar) {
+            throw new Error('Cannot locate the Theia status bar.');
+        }
+
+        const activityRail = new Widget({ node: document.createElement('aside') });
+        activityRail.id = 'ride-activity-rail';
+        activityRail.addClass('ride-activity-rail');
+        const trafficRow = document.createElement('div');
+        trafficRow.className = 'ride-sidebar-traffic';
+        if (windowControls.dataset.placement === 'left') {
+            trafficRow.appendChild(windowControls);
+        }
+        this.bindWindowDrag(trafficRow);
+
+        const sidebar = new Widget({ node: document.createElement('header') });
+        sidebar.addClass('ride-sidebar-header');
+        this.bindWindowDrag(sidebar.node);
+        const workspaceName = document.createElement('span');
+        workspaceName.className = 'ride-workspace-name';
+        brand.append(workspaceName, this.createIcon('codicon-chevron-down'));
+        if (this.nativeChrome.isTauri) {
+            const icon = document.createElement('img');
+            icon.className = 'ride-workspace-icon';
+            icon.alt = '';
+            icon.addEventListener('load', () => brand.classList.add('ride-brand-icon-ready'), { once: true });
+            brand.prepend(icon);
+            icon.src = './ride-app-icon.png';
+        }
+        const searchLabel = document.createElement('span');
+        searchLabel.className = 'ride-workspace-search-label';
+        const shortcut = document.createElement('kbd');
+        shortcut.textContent = this.nativeChrome.platform === 'macos' ? '⌘ P' : 'Ctrl+P';
+        commandCenter.append(searchLabel, shortcut);
+
+        const navigation = document.createElement('nav');
+        navigation.className = 'ride-workspace-nav';
+        navigation.setAttribute('aria-label', this.t('leftSidebar'));
+        const tabBar = this.shell.leftPanelHandler.tabBar;
+        const viewActions = this.getChromeSwitchActions('left');
+        const views = viewActions.map(action => {
+            const button = this.createIconButton(action.icon, action.label);
+            button.classList.add('ride-activity-button');
+            button.addEventListener('click', () => this.toggleSidebarView(action).catch(console.warn));
+            navigation.appendChild(button);
+            return button;
+        });
+        const updateNavigation = () => {
+            const current = tabBar.currentTitle?.owner.id;
+            viewActions.forEach((action, index) => views[index].setAttribute('aria-pressed', String(current === action.widgetId)));
+            this.applySidePanelTitles();
+        };
+        tabBar.currentChanged.connect(updateNavigation);
+        updateNavigation();
+        activityRail.disposed.connect(() => tabBar.currentChanged.disconnect(updateNavigation));
+        sidebar.node.append(brand, commandCenter);
+
+        const railFooter = document.createElement('footer');
+        railFooter.className = 'ride-activity-footer';
+        const settings = this.createIconButton('codicon-settings-gear', this.t('settings'), CommonCommands.OPEN_PREFERENCES.id);
+        settings.classList.add('ride-activity-button');
+        railFooter.appendChild(settings);
+        activityRail.node.append(trafficRow, navigation, railFooter);
+
+        const contentHeader = new Widget({ node: document.createElement('header') });
+        contentHeader.addClass('ride-content-header');
+        const location = document.createElement('span');
+        location.className = 'ride-content-location';
+        const contentActions = document.createElement('div');
+        contentActions.className = 'ride-content-actions';
+        contentActions.setAttribute('role', 'group');
+        contentActions.setAttribute('aria-label', this.t('editorTools'));
+        const moreTools = this.createIconButton('codicon-ellipsis', this.t('moreTools'));
+        moreTools.classList.add('ride-editor-tools-overflow');
+        moreTools.setAttribute('aria-haspopup', 'menu');
+        moreTools.addEventListener('click', event => {
+            event.stopPropagation();
+            this.openEditorToolsMenu(moreTools);
+        });
+        contentActions.append(runButton, layoutActions, moreTools);
+        if (windowControls.dataset.placement === 'right') {
+            contentActions.append(windowControls);
+        }
+        contentHeader.node.append(location, contentActions);
+        this.bindWindowDrag(contentHeader.node);
+        const updateWorkspace = () => {
+            const workspace = this.workspaceService.workspace;
+            const name = workspace?.resource.path.base || this.t('noWorkspace');
+            workspaceName.textContent = name;
+            location.textContent = name;
+            location.title = workspace?.resource.path.toString() ?? name;
+        };
+        const workspaceListener = this.workspaceService.onWorkspaceLocationChanged(updateWorkspace);
+        sidebar.disposed.connect(() => workspaceListener.dispose());
+        updateWorkspace();
+        void this.workspaceService.ready.then(updateWorkspace);
+
+        leftLayout.direction = 'top-to-bottom';
+        leftLayout.insertWidget(0, sidebar);
+        left.addClass('ride-wide-sidebar');
+        this.shell.topPanel.hide();
+
+        // Keep the left pane as the first child of its native split so Theia
+        // can restore its width. The activity rail stays visible on collapse.
+        center.id = 'ride-content-split';
+        const children = [contentHeader, ...(toolbar ? [toolbar] : []), center, statusBar];
+        const content = new BoxPanel({
+            layout: this.createContentLayout(children, center)
+        });
+        content.addClass('ride-wide-content');
+        const outer = new TheiaSplitPanel({ orientation: 'horizontal', spacing: 0 });
+        outer.id = 'theia-left-right-split-panel';
+        outer.addWidget(left);
+        outer.addWidget(content);
+        SplitPanel.setStretch(left, 0);
+        SplitPanel.setStretch(content, 1);
+        const workbench = new BoxPanel({ layout: new BoxLayout({ direction: 'left-to-right', spacing: 0 }) });
+        workbench.addWidget(activityRail);
+        workbench.addWidget(outer);
+        BoxPanel.setStretch(outer, 1);
+        root.addWidget(workbench);
+        BoxPanel.setStretch(workbench, 1);
+        // Set the initial size while the dock is hidden. Layout restoration can
+        // replace it with the saved size without a second resize at readiness.
+        this.shell.resize(this.getPanelSize('left'), 'left');
+        this.bindEditorTools(contentHeader, contentActions);
+    }
+
+    protected bindEditorTools(fallbackHeader: Widget, actions: HTMLElement): void {
+        const panel = this.shell.mainPanel;
+        let frame = 0;
+        const observed = new Set<HTMLElement>();
+        const reconcile = () => {
+            frame = 0;
+            const visibleBars = this.shell.mainAreaTabBars
+                .filter(tabBar => tabBar.node.isConnected && tabBar.isVisible && tabBar.titles.length > 0)
+                .map(tabBar => tabBar.node);
+            for (const bar of observed) {
+                if (!visibleBars.includes(bar)) {
+                    resize.unobserve(bar);
+                    observed.delete(bar);
+                }
+            }
+            for (const bar of visibleBars) {
+                if (!observed.has(bar)) {
+                    resize.observe(bar);
+                    observed.add(bar);
+                }
+            }
+            const rows = visibleBars.flatMap(bar => {
+                const row = bar.querySelector<HTMLElement>(':scope > .theia-tabBar-tab-row');
+                return row ? [{ row, top: bar.offsetTop, left: bar.offsetLeft }] : [];
+            }).sort((a, b) => a.top - b.top || b.left - a.left);
+            const topRight = rows[0];
+            const host = topRight && (rows.find(candidate =>
+                candidate.top - topRight.top <= 1 && candidate.row.clientWidth >= 180) ?? topRight);
+            const destination = host?.row ?? fallbackHeader.node;
+            if (destination !== actions.parentElement) {
+                if (this.fallbackMenuAnchor && actions.contains(this.fallbackMenuAnchor)) {
+                    this.closeFallbackMenu();
+                }
+                const focused = document.activeElement;
+                destination.appendChild(actions);
+                if (focused instanceof HTMLElement && actions.contains(focused)) {
+                    focused.focus({ preventScroll: true });
+                }
+            }
+            fallbackHeader.setHidden(Boolean(host));
+        };
+        const schedule = () => {
+            if (!frame) {
+                frame = window.requestAnimationFrame(reconcile);
+            }
+        };
+        const resize = new ResizeObserver(schedule);
+        resize.observe(panel.node);
+        panel.layoutModified.connect(schedule);
+        const newTabBar = this.shell.mainPanelRenderer.onDidCreateTabBar(schedule);
+        const maximized = this.shell.onDidToggleMaximized(schedule);
+        fallbackHeader.disposed.connect(() => {
+            resize.disconnect();
+            panel.layoutModified.disconnect(schedule);
+            newTabBar.dispose();
+            maximized.dispose();
+            window.cancelAnimationFrame(frame);
+        });
+        schedule();
+    }
+
+    protected createContentLayout(widgets: Widget[], stretch: Widget): BoxLayout {
+        const layout = new BoxLayout({ direction: 'top-to-bottom', spacing: 0 });
+        for (const widget of widgets) {
+            BoxPanel.setStretch(widget, widget === stretch ? 1 : 0);
+            layout.addWidget(widget);
+        }
+        return layout;
+    }
+
+    protected async toggleWorkbenchTerminal(): Promise<void> {
+        const terminals = this.shell.getWidgets('bottom').filter(widget => widget instanceof TerminalWidget);
+        const activeTerminal = terminals.find(terminal => terminal === this.shell.activeWidget);
+        if (activeTerminal && this.shell.isExpanded('bottom')) {
+            await this.shell.collapsePanel('bottom');
+            return;
+        }
+        const terminal = terminals.find(candidate => candidate === this.shell.bottomPanel.currentTitle?.owner) ?? terminals[0];
+        if (terminal) {
+            this.shell.expandPanel('bottom');
+            await this.shell.activateWidget(terminal.id);
+        } else {
+            await this.execute('terminal:new');
+        }
+    }
+
+    protected bindWindowDrag(surface: HTMLElement): void {
+        if (!this.nativeChrome.isTauri) {
+            return;
+        }
+        surface.addEventListener('mousedown', event => this.nativeChrome.startWindowDrag(event));
+        surface.addEventListener('dblclick', event => {
+            if (event.button === 0 && event.target instanceof HTMLElement && !event.target.closest('button, [data-no-drag]')) {
+                this.nativeChrome.runWindowAction('toggleMaximize').catch(console.warn);
+            }
+        });
+    }
+
     protected releaseStartupOverlay(): void {
         document.body.classList.add('ride-shell-interactive');
+        if (this.nativeChrome.isTauri && document.getElementById('theia-app-shell')?.isConnected) {
+            // The desktop shell is already interactive. Removing its hidden splash
+            // also releases Theia's ready state from the splash transition timer.
+            document.querySelector('.theia-preload')?.remove();
+        }
         for (const overlay of Array.from(document.querySelectorAll<HTMLElement>('.theia-preload, .spinner-container'))) {
             overlay.setAttribute('aria-hidden', 'true');
         }
@@ -269,6 +544,7 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
     protected createIcon(iconClass: string): HTMLSpanElement {
         const icon = document.createElement('span');
         icon.classList.add('codicon', iconClass);
+        icon.setAttribute('aria-hidden', 'true');
         return icon;
     }
 
@@ -340,14 +616,7 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
             menu.appendChild(section);
         }
 
-        document.body.appendChild(menu);
-        this.positionChromePopup(menu, anchor);
-        this.fallbackMenu = menu;
-
-        window.setTimeout(() => {
-            document.addEventListener('mousedown', this.closeFallbackMenuOnOutsideClick, { capture: true });
-            document.addEventListener('keydown', this.closeFallbackMenuOnEscape, { capture: true });
-        }, 0);
+        this.mountChromePopup(menu, anchor);
     }
 
     protected openChromeSwitchMenu(event: MouseEvent, anchor: HTMLElement, kind: RideChromeSwitchKind): void {
@@ -361,48 +630,82 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         menu.setAttribute('data-no-drag', 'true');
         menu.dataset.switchKind = kind;
 
+        menu.appendChild(this.createChromeSwitchSection(kind));
+        this.mountChromePopup(menu, anchor);
+    }
+
+    protected openEditorToolsMenu(anchor: HTMLElement): void {
+        this.closeFallbackMenu();
+        const menu = document.createElement('div');
+        menu.className = 'ride-fallback-menu ride-editor-tools-menu';
+        menu.setAttribute('role', 'menu');
+        const actions = this.createChromeMenuSection(this.t('moreTools'));
+        actions.append(
+            this.createChromeMenuItem(this.t('run'), 'codicon-play', () => this.execute('workbench.action.debug.run')),
+            this.createChromeMenuItem(this.t('terminal'), 'codicon-terminal', () => this.toggleWorkbenchTerminal())
+        );
+        menu.append(actions, this.createChromeSwitchSection('left', true), this.createChromeSwitchSection('bottom'), this.createChromeSwitchSection('right'));
+        this.mountChromePopup(menu, anchor);
+    }
+
+    protected createChromeSwitchSection(kind: RideChromeSwitchKind, addToggle = false): HTMLElement {
+        const label = kind === 'left' ? this.t('leftSidebar') : kind === 'right' ? this.t('rightSidebar') : this.t('bottomPanel');
+        const section = this.createChromeMenuSection(label);
+        if (addToggle) {
+            section.appendChild(this.createChromeMenuItem(this.t('toggleLeftSidebar'), 'codicon-layout-sidebar-left',
+                () => this.execute('core.toggle.left.panel')));
+        }
+        for (const action of this.getChromeSwitchActions(kind)) {
+            section.appendChild(this.createChromeMenuItem(action.label, action.icon, () => this.activateChromeSwitchAction(action)));
+        }
+        return section;
+    }
+
+    protected createChromeMenuSection(label: string): HTMLElement {
         const section = document.createElement('section');
         section.className = 'ride-fallback-menu-section';
         const header = document.createElement('div');
         header.className = 'ride-fallback-menu-heading';
-        header.textContent = kind === 'left' ? this.t('leftSidebar') : kind === 'right' ? this.t('rightSidebar') : this.t('bottomPanel');
+        header.textContent = label;
         section.appendChild(header);
+        return section;
+    }
 
-        for (const action of this.getChromeSwitchActions(kind)) {
-            const item = document.createElement('button');
-            item.type = 'button';
-            item.className = 'ride-fallback-menu-item ride-switch-menu-item';
-            item.setAttribute('role', 'menuitem');
-            const label = document.createElement('span');
-            label.textContent = action.label;
-            item.append(this.createIcon(action.icon), label);
-            item.addEventListener('click', () => {
-                this.closeFallbackMenu();
-                this.activateChromeSwitchAction(action).catch(console.warn);
-            });
-            section.appendChild(item);
-        }
+    protected createChromeMenuItem(label: string, icon: string, execute: () => Promise<unknown>): HTMLButtonElement {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'ride-fallback-menu-item ride-switch-menu-item';
+        item.setAttribute('role', 'menuitem');
+        const title = document.createElement('span');
+        title.textContent = label;
+        item.append(this.createIcon(icon), title);
+        item.addEventListener('click', () => {
+            this.closeFallbackMenu();
+            execute().catch(console.warn);
+        });
+        return item;
+    }
 
-        menu.appendChild(section);
+    protected mountChromePopup(menu: HTMLElement, anchor: HTMLElement): void {
         document.body.appendChild(menu);
         this.positionChromePopup(menu, anchor);
         this.fallbackMenu = menu;
-
-        window.setTimeout(() => {
-            document.addEventListener('mousedown', this.closeFallbackMenuOnOutsideClick, { capture: true });
-            document.addEventListener('keydown', this.closeFallbackMenuOnEscape, { capture: true });
-        }, 0);
+        this.fallbackMenuAnchor = anchor;
+        anchor.setAttribute('aria-expanded', 'true');
+        document.addEventListener('mousedown', this.closeFallbackMenuOnOutsideClick, { capture: true });
+        document.addEventListener('keydown', this.closeFallbackMenuOnEscape, { capture: true });
+        menu.querySelector('button')?.focus({ preventScroll: true });
     }
 
     protected getChromeSwitchActions(kind: RideChromeSwitchKind): RideChromeSwitchAction[] {
         if (kind === 'left') {
             return [
-                { label: this.t('explorer'), command: 'fileNavigator:toggle', icon: 'codicon-files', panel: 'left', rank: 100 },
-                { label: this.t('search'), command: 'search-in-workspace.toggle', icon: 'codicon-search', panel: 'left', rank: 200 },
-                { label: this.t('sourceControl'), command: 'scmView:toggle', icon: 'codicon-source-control', panel: 'left', rank: 300 },
-                { label: this.t('runAndDebug'), command: 'debug:toggle', icon: 'codicon-debug-alt', panel: 'left', rank: 400 },
-                { label: this.t('extensions'), command: 'vsxExtensions.toggle', icon: 'codicon-extensions', panel: 'left', rank: 500 },
-                { label: this.t('testExplorer'), icon: 'codicon-beaker', panel: 'left', widgetId: 'test-view-container', rank: 600 }
+                { label: this.t('explorer'), command: 'fileNavigator:toggle', icon: 'codicon-files', panel: 'left', widgetId: LEFT_VIEW_IDS.explorer },
+                { label: this.t('search'), command: 'search-in-workspace.toggle', icon: 'codicon-search', panel: 'left', widgetId: LEFT_VIEW_IDS.search },
+                { label: this.t('sourceControl'), command: 'scmView:toggle', icon: 'codicon-source-control', panel: 'left', widgetId: LEFT_VIEW_IDS.sourceControl },
+                { label: this.t('runAndDebug'), command: 'debug:toggle', icon: 'codicon-debug-alt', panel: 'left', widgetId: LEFT_VIEW_IDS.runAndDebug },
+                { label: this.t('extensions'), command: 'vsxExtensions.toggle', icon: 'codicon-extensions', panel: 'left', widgetId: LEFT_VIEW_IDS.extensions },
+                { label: this.t('testExplorer'), icon: 'codicon-beaker', panel: 'left', widgetId: LEFT_VIEW_IDS.testExplorer, rank: 600 }
             ];
         }
 
@@ -425,10 +728,13 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
     }
 
     protected async activateChromeSwitchAction(action: RideChromeSwitchAction): Promise<void> {
+        if (action.panel === 'left' && !environment.electron.is()) {
+            await this.revealSidebarView(action);
+            return;
+        }
         if (action.command) {
             await this.execute(action.command, true);
-        }
-        if (action.widgetId && action.panel) {
+        } else if (action.widgetId && action.panel) {
             await this.openChromeSwitchWidget(action);
         }
         if (action.panel) {
@@ -436,6 +742,27 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
             this.shell.resize(this.getPanelSize(action.panel), action.panel);
             this.applySidePanelTitles();
         }
+    }
+
+    protected async toggleSidebarView(action: RideChromeSwitchAction): Promise<void> {
+        if (this.shell.leftPanelHandler.tabBar.currentTitle?.owner.id === action.widgetId) {
+            await this.shell.collapsePanel('left');
+        } else {
+            await this.revealSidebarView(action);
+        }
+    }
+
+    protected async revealSidebarView(action: RideChromeSwitchAction): Promise<void> {
+        const tabBar = this.shell.leftPanelHandler.tabBar;
+        const existing = tabBar.titles.find(title => title.owner.id === action.widgetId);
+        if (existing) {
+            await this.shell.activateWidget(existing.owner.id);
+        } else if (action.command) {
+            await this.execute(action.command, true);
+        } else {
+            await this.openChromeSwitchWidget(action);
+        }
+        this.applySidePanelTitles();
     }
 
     protected async openChromeSwitchWidget(action: RideChromeSwitchAction): Promise<void> {
@@ -451,7 +778,7 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
 
     protected getPanelSize(panel: 'left' | 'right' | 'bottom'): number {
         if (panel === 'left') {
-            return 292;
+            return environment.electron.is() ? 292 : 224;
         }
         if (panel === 'right') {
             return 330;
@@ -462,6 +789,15 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
     protected positionChromePopup(menu: HTMLElement, anchor: HTMLElement): void {
         const rect = anchor.getBoundingClientRect();
         const margin = 8;
+        const rail = anchor.closest('.ride-wide-sidebar');
+        if (rail) {
+            const railRight = rail.getBoundingClientRect().right;
+            const left = Math.min(railRight + margin, window.innerWidth - menu.offsetWidth - margin);
+            const top = Math.min(rect.top, window.innerHeight - menu.offsetHeight - margin);
+            menu.style.left = `${Math.round(Math.max(margin, left))}px`;
+            menu.style.top = `${Math.round(Math.max(margin, top))}px`;
+            return;
+        }
         const top = Math.min(rect.bottom + 7, window.innerHeight - menu.offsetHeight - margin);
         const preferredLeft = rect.left > window.innerWidth / 2 ? rect.right - menu.offsetWidth : rect.left;
         const left = Math.max(margin, Math.min(preferredLeft, window.innerWidth - menu.offsetWidth - margin));
@@ -478,13 +814,19 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
 
     protected closeFallbackMenuOnEscape = (event: KeyboardEvent): void => {
         if (event.key === 'Escape') {
+            const anchor = this.fallbackMenuAnchor;
+            event.preventDefault();
+            event.stopPropagation();
             this.closeFallbackMenu();
+            anchor?.focus({ preventScroll: true });
         }
     };
 
     protected closeFallbackMenu(): void {
         this.fallbackMenu?.remove();
         this.fallbackMenu = undefined;
+        this.fallbackMenuAnchor?.setAttribute('aria-expanded', 'false');
+        this.fallbackMenuAnchor = undefined;
         document.removeEventListener('mousedown', this.closeFallbackMenuOnOutsideClick, { capture: true });
         document.removeEventListener('keydown', this.closeFallbackMenuOnEscape, { capture: true });
     }
@@ -511,14 +853,6 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
             return;
         }
         this.execute(command, true);
-    }
-
-    protected toggleWindowFromChrome(event: MouseEvent): void {
-        const target = event.target instanceof HTMLElement ? event.target : undefined;
-        if (target?.closest('button, input, label, a, textarea, select, [data-no-drag], .lm-MenuBar, .lm-Menu')) {
-            return;
-        }
-        this.nativeChrome.runWindowAction('toggleMaximize').catch(console.warn);
     }
 
     protected getRideLanguage(): RideLanguage {
@@ -548,7 +882,15 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
         document.body.dataset.rideLanguage = language;
         document.documentElement.setAttribute('lang', language === 'zh-cn' ? 'zh-CN' : 'en');
         this.updateButtonLabel('.ride-brand.ride-menu-button', this.t('openRideMenu'));
-        this.updateButtonLabel('.ride-command-center', this.t('openCommandPalette'));
+        const searchLabel = document.querySelector('.ride-workspace-search-label');
+        if (searchLabel) {
+            searchLabel.textContent = this.t('searchFiles');
+        }
+        this.updateButtonLabel('.ride-command-center', searchLabel ? this.t('searchFilesOrCommands') : this.t('openCommandPalette'));
+        this.updateButtonLabel('.ride-run-button', this.t('run'));
+        this.updateButtonLabel('.ride-editor-tools-overflow', this.t('moreTools'));
+        this.updateButtonLabel('.ride-terminal-control', this.t('terminal'));
+        this.updateButtonLabel('.ride-right-panel-control', this.t('toggleRightSidebar'));
         this.updateButtonLabel('.ride-left-sidebar-control .ride-split-main', this.t('toggleLeftSidebar'));
         this.updateButtonLabel('.ride-left-sidebar-control .ride-split-menu', this.t('selectLeftSidebarMenu'));
         this.updateButtonLabel('.ride-bottom-panel-control .ride-split-main', this.t('toggleBottomPanel'));
@@ -643,15 +985,38 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
     }
 
     protected async ensureNavigatorVisible(): Promise<void> {
-        this.shell.expandPanel('left');
-        this.shell.resize(292, 'left');
-
+        const legacyLayout = environment.electron.is();
+        if (legacyLayout) {
+            this.shell.expandPanel('left');
+            this.shell.resize(this.getPanelSize('left'), 'left');
+        }
+        const navigator = this.shell.getWidgets('left').find(widget => widget.id === 'explorer-view-container');
+        if (navigator) {
+            if (this.shell.leftPanelHandler.tabBar.currentTitle?.owner !== navigator) {
+                // Reveal the project tree without competing for focus with a
+                // file being opened by the native launch request.
+                if (legacyLayout) {
+                    await this.shell.activateWidget(navigator.id);
+                } else {
+                    await this.shell.revealWidget(navigator.id);
+                }
+            }
+            return;
+        }
         const leftPanel = document.getElementById('theia-left-side-panel');
         const title = document.querySelector('.theia-sidepanel-toolbar.theia-left-side-panel .theia-sidepanel-title')?.textContent?.trim() ?? '';
         if (!leftPanel || leftPanel.classList.contains('lm-mod-hidden') || !/EXPLORER|Explorer|资源管理器/i.test(title)) {
-            await this.execute('fileNavigator:toggle', true);
-            this.shell.expandPanel('left');
-            this.shell.resize(292, 'left');
+            if (legacyLayout) {
+                await this.execute('fileNavigator:toggle', true);
+                this.shell.expandPanel('left');
+                this.shell.resize(this.getPanelSize('left'), 'left');
+            } else {
+                const explorer = await this.widgetManager.getOrCreateWidget(LEFT_VIEW_IDS.explorer);
+                if (!explorer.isAttached) {
+                    await this.shell.addWidget(explorer, { area: 'left', rank: 100 });
+                }
+                await this.shell.revealWidget(explorer.id);
+            }
         }
     }
 
@@ -687,7 +1052,11 @@ export class RideWorkbenchContribution implements FrontendApplicationContributio
             const text = label.textContent?.trim();
             const localized = text ? labels.get(text) : undefined;
             if (localized) {
-                label.textContent = localized;
+                const explorer = localized === this.t('explorer') && label.closest('.ride-wide-sidebar');
+                const title = explorer ? this.t('projectFiles') : localized;
+                if (label.textContent !== title) {
+                    label.textContent = title;
+                }
             }
         }
     }

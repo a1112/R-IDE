@@ -107,9 +107,12 @@ export const RIDE_TEXT = {
         leftSidebar: 'Left Sidebar',
         memoryInspector: 'Memory Inspector',
         minimize: 'Minimize',
+        moreTools: 'More workbench tools',
         newFile: 'New File',
         newTerminal: 'New Terminal',
         newWorkspaceTerminal: 'New Terminal in Workspace',
+        noWorkspace: 'R-IDE',
+        editorTools: 'Editor tools',
         openCommandPalette: 'Open command palette',
         openEditors: '',
         openFile: 'Open File...',
@@ -120,6 +123,7 @@ export const RIDE_TEXT = {
         output: 'Output',
         paste: 'Paste',
         problems: 'Problems',
+        projectFiles: 'Project Files',
         quickOpen: 'Quick Open...',
         redo: 'Redo',
         reportIssue: 'Report Issue',
@@ -129,6 +133,8 @@ export const RIDE_TEXT = {
         save: 'Save',
         saveAll: 'Save All',
         search: 'Search',
+        searchFiles: 'Search files',
+        searchFilesOrCommands: 'Search files or commands',
         securitySuggestion: 'Avoid unnecessary object creation',
         selectLeftSidebarMenu: 'Toggle left sidebar menu',
         selectBottomPanelMenu: 'Toggle bottom panel menu',
@@ -179,9 +185,12 @@ export const RIDE_TEXT = {
         leftSidebar: '左侧栏',
         memoryInspector: '内存检查器',
         minimize: '最小化',
+        moreTools: '更多工作台工具',
         newFile: '新建文件',
         newTerminal: '新建终端',
         newWorkspaceTerminal: '在工作区中新建终端',
+        noWorkspace: 'R-IDE',
+        editorTools: '编辑器工具',
         openCommandPalette: '打开命令面板',
         openEditors: '',
         openFile: '打开文件...',
@@ -192,6 +201,7 @@ export const RIDE_TEXT = {
         output: '输出',
         paste: '粘贴',
         problems: '问题',
+        projectFiles: '项目文件',
         quickOpen: '快速打开...',
         redo: '重做',
         reportIssue: '报告问题',
@@ -201,6 +211,8 @@ export const RIDE_TEXT = {
         save: '保存',
         saveAll: '全部保存',
         search: '搜索',
+        searchFiles: '搜索文件',
+        searchFilesOrCommands: '搜索文件或命令',
         securitySuggestion: '避免不必要的对象创建',
         selectLeftSidebarMenu: '左侧栏功能菜单',
         selectBottomPanelMenu: '底部栏功能菜单',
@@ -443,6 +455,14 @@ export class RideNativeChrome {
         });
     }
 
+    async setMacosGlassTheme(light: boolean): Promise<void> {
+        if (this.isTauri && this.platform === 'macos') {
+            await this.invoke('ride_set_macos_glass_theme', { light }).catch(error => {
+                console.warn('[R-IDE] Failed to apply the macOS glass theme.', error);
+            });
+        }
+    }
+
     async notifyFrontendReady(locale?: RideLanguage): Promise<void> {
         try {
             if (!this.isTauri) {
@@ -453,9 +473,7 @@ export class RideNativeChrome {
                 console.warn('[R-IDE] Failed to report frontend readiness.', error);
             });
         } finally {
-            // RideWorkbenchContribution and RideOpenRequestContribution use
-            // separate instances. This module-scoped latch closes the native
-            // initial-intent delivery window for both of them.
+            // The native router has finished dispatching its initial intents.
             resolveFrontendReadyNotification();
         }
     }

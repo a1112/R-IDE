@@ -1692,3 +1692,499 @@ body[data-product-shell="r-ide"] #theia-right-content-panel {
     border-left: 1px solid var(--ride-glass-border) !important;
     border-right: 1px solid var(--ride-glass-border) !important;
 }
+
+body[data-product-shell="r-ide"][data-ride-workbench-layout="continuous"] {
+    --ride-column: #1b2028;
+    --ride-rail: #171c24;
+    --ride-header: #1c222b;
+    --ride-control: #252e3c;
+    --ride-column-ink: #dce6f3;
+    --ride-column-muted: #aabbd0;
+    --ride-column-border: #303a49;
+    --ride-column-active: #283e5d;
+    --ride-column-active-ink: #e4f0ff;
+    --ride-focus: #84b9fa;
+    --ride-run-ink: #9bc6fa;
+    --ride-pane-surface: var(--ride-column);
+    --ride-rail-surface: var(--ride-rail);
+    --ride-header-surface: var(--ride-header);
+    --ride-tabs-surface: var(--theia-editorGroupHeader-tabsBackground);
+    --ride-footer-height: 28px;
+    --theia-horizontal-toolbar-height: 35px;
+    --theia-private-horizontal-tab-height: 35px;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light {
+    --ride-column: #eef3f9;
+    --ride-rail: #e7edf5;
+    --ride-header: #fcfdff;
+    --ride-control: #fff;
+    --ride-column-ink: #23364c;
+    --ride-column-muted: #506682;
+    --ride-column-border: #dbe4ef;
+    --ride-column-active: #dce8fa;
+    --ride-column-active-ink: #174783;
+    --ride-focus: #326dc0;
+    --ride-run-ink: #174783;
+    --ride-text: #24374f;
+    --ride-glass-border: #dbe4ef;
+    --ride-glass-surface: #f5f8fc;
+    --ride-editor-glass: #fff;
+    --ride-editor-solid: #fff;
+    --ride-menu-text: #24374f;
+    --ride-menu-muted: #526981;
+    --ride-menu-hover: #e1ecfb;
+    --ride-menu-border: #dbe4ef;
+    --theia-sideBarTitle-foreground: #3e526d;
+    --theia-editorGroupHeader-tabsBackground: #f1f5fa;
+    --theia-tab-activeBackground: #fff;
+    --theia-tab-activeForeground: #203755;
+    --theia-tab-inactiveBackground: #f1f5fa;
+    --theia-tab-inactiveForeground: #52657d;
+    --theia-input-background: #fff;
+    --theia-input-foreground: #24374f;
+    --theia-input-border: #dbe4ef;
+    --theia-list-activeSelectionForeground: #174783;
+    --theia-list-inactiveSelectionForeground: #174783;
+}
+
+body[data-product-shell="r-ide"][data-ride-workbench-layout="continuous"] #theia-top-panel {
+    display: none !important;
+    min-height: 0 !important;
+    height: 0 !important;
+    max-height: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-left-content-panel.ride-wide-sidebar {
+    min-width: 184px !important;
+    background: var(--ride-pane-surface) !important;
+    border: 0 !important;
+    border-right: 1px solid var(--ride-column-border) !important;
+    backdrop-filter: none;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-left-content-panel.ride-wide-sidebar.theia-mod-collapsed {
+    min-width: 0 !important;
+    max-width: 1px !important;
+    border: 0 !important;
+    overflow: hidden;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar.theia-mod-collapsed > .ride-sidebar-header {
+    visibility: hidden;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-right-content-panel.theia-mod-collapsed {
+    min-width: 0 !important;
+    /* Lumino interprets a computed maximum width of zero as no limit. */
+    max-width: 1px !important;
+    border: 0 !important;
+    overflow: hidden;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-sidebar-header {
+    min-height: 93px;
+    box-sizing: border-box;
+    padding: 5px 10px 10px;
+    color: var(--ride-column-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-rail {
+    display: flex;
+    flex-direction: column;
+    min-width: 54px;
+    max-width: 54px;
+    box-sizing: border-box;
+    border-right: 1px solid var(--ride-column-border);
+    background: var(--ride-rail-surface);
+    color: var(--ride-column-muted);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-sidebar-traffic {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex: 0 0 13px;
+}
+
+body[data-ride-workbench-layout="continuous"][data-ride-platform="macos"][data-ride-runtime="tauri"] .ride-sidebar-traffic {
+    flex-basis: 36px;
+}
+
+body[data-ride-workbench-layout="continuous"][data-ride-platform="macos"] .ride-sidebar-traffic .ride-window-controls {
+    height: 100%;
+    gap: 4px;
+    padding: 0;
+}
+
+body[data-ride-workbench-layout="continuous"][data-ride-platform="macos"] .ride-sidebar-traffic .ride-window-control {
+    width: 11px;
+    height: 11px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar :is(.ride-brand.ride-menu-button, .ride-command-center) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: none !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    box-shadow: none;
+    color: var(--ride-column-ink);
+    font: 530 14px var(--theia-ui-font-family);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar :is(.ride-brand.ride-menu-button, .ride-command-center):is(:hover, :focus-visible) {
+    background: var(--ride-column-active) !important;
+    color: var(--ride-column-active-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand.ride-menu-button,
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-command-center {
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 33px !important;
+    height: 33px !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    padding: 0 8px !important;
+    margin: 0;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand.ride-menu-button {
+    height: 41px !important;
+    margin-bottom: 4px;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand > :is(.ride-workspace-icon, .ride-workspace-name, .codicon-chevron-down),
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-command-center > :is(.ride-workspace-search-label, kbd) {
+    display: block !important;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand.ride-brand-icon-ready > .codicon-menu {
+    display: none !important;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand:not(.ride-brand-icon-ready) > .ride-workspace-icon {
+    display: none !important;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-workspace-icon {
+    flex: 0 0 auto;
+    width: 26px;
+    height: 26px;
+}
+
+body[data-ride-workbench-layout="continuous"] :is(.ride-workspace-name, .ride-workspace-search-label, .ride-content-location) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand > .codicon-chevron-down {
+    margin-left: auto;
+    color: var(--ride-column-muted);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-brand > .codicon-menu {
+    color: var(--ride-column-muted);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-command-center {
+    background: var(--ride-control) !important;
+    border-color: var(--ride-column-border) !important;
+    color: var(--ride-column-muted);
+    border-radius: 8px;
+    text-align: left;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .ride-command-center kbd {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    color: var(--ride-column-muted);
+    background: var(--ride-column);
+    border-color: var(--ride-column-border);
+    padding: 1px 4px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-workspace-nav {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    overflow-y: auto;
+    scrollbar-width: none;
+    padding-block: 3px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-footer {
+    display: grid;
+    justify-items: center;
+    margin-top: auto;
+    padding-block: 7px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-rail .ride-activity-button {
+    position: relative;
+    flex: 0 0 auto;
+    width: 38px !important;
+    height: 38px !important;
+    padding: 0;
+    margin: 0;
+    border: 1px solid transparent !important;
+    border-radius: 11px;
+    background: transparent !important;
+    box-shadow: none;
+    color: var(--ride-column-muted);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-button .codicon {
+    font-size: 20px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-rail .ride-activity-button:is(:hover, [aria-pressed="true"]) {
+    background: var(--ride-column-active) !important;
+    color: var(--ride-column-active-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-activity-button[aria-pressed="true"]::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -8px;
+    inset-block: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--ride-focus);
+}
+
+body[data-ride-workbench-layout="continuous"] :is(.ride-activity-rail, .ride-sidebar-header, .ride-content-actions) button:focus-visible {
+    outline: 2px solid var(--ride-focus);
+    outline-offset: -2px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 36px;
+    padding: 0 0 0 14px;
+    color: var(--ride-column-ink);
+    background: var(--ride-header-surface);
+    border-bottom: 1px solid var(--ride-column-border);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-location {
+    font-size: 14px;
+    font-weight: 620;
+}
+
+body[data-ride-workbench-layout="continuous"] :is(.ride-content-actions, .ride-content-actions .ride-layout-actions) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions {
+    padding-inline: 5px;
+}
+
+body[data-ride-workbench-layout="continuous"] .theia-tabBar-tab-row > .ride-content-actions {
+    align-self: stretch;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-main-content-panel .theia-tabBar-tab-row {
+    container: ride-editor-row / inline-size;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-editor-tools-menu {
+    max-height: calc(100vh - 20px);
+    overflow: auto;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions :is(.ride-run-button, .ride-icon-button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px !important;
+    height: 30px !important;
+    padding: 0;
+    margin: 0;
+    border: 1px solid transparent !important;
+    border-radius: 50%;
+    background: transparent !important;
+    box-shadow: none;
+    color: var(--ride-column-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions .codicon {
+    font-size: 17px;
+    color: inherit;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions .ride-run-button {
+    color: var(--ride-run-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions .ride-run-button > :is(.ride-run-label, .codicon-chevron-down) {
+    display: none;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-content-actions button:is(:hover, [aria-pressed="true"]) {
+    background: var(--ride-column-active) !important;
+    color: var(--ride-column-active-ink);
+}
+
+@container ride-editor-row (max-width: 305px) {
+    body[data-ride-workbench-layout="continuous"] .ride-content-actions {
+        gap: 2px;
+        padding-inline: 3px;
+    }
+    body[data-ride-workbench-layout="continuous"] .ride-content-actions .ride-right-panel-control {
+        display: none;
+    }
+}
+
+@container ride-editor-row (max-width: 220px) {
+    body[data-ride-workbench-layout="continuous"] .ride-content-actions .ride-run-button,
+    body[data-ride-workbench-layout="continuous"] .ride-content-actions .ride-layout-actions {
+        display: none;
+    }
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar :is(.theia-side-panel, .theia-sidepanel-toolbar) {
+    background: transparent !important;
+    border-color: var(--ride-column-border) !important;
+    color: var(--ride-column-ink);
+    backdrop-filter: none;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-sidepanel-toolbar.theia-left-side-panel {
+    border-top: 1px solid var(--ride-column-border);
+    padding-inline: 12px;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-sidepanel-toolbar.theia-left-side-panel .theia-sidepanel-title {
+    color: var(--ride-column-muted);
+    font-size: 14px;
+    font-weight: 620;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-sidepanel-toolbar.theia-left-side-panel .theia-sidepanel-title::after {
+    content: none;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-TreeNode {
+    min-height: 25px;
+    line-height: 25px;
+    font-size: 14px;
+    color: var(--ride-column-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-view-container-part-header {
+    background: transparent;
+    color: var(--ride-column-muted);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+body[data-ride-workbench-layout="continuous"] .ride-wide-sidebar .theia-TreeNode:is(:hover, .theia-mod-selected) {
+    background: var(--ride-column-active) !important;
+    color: var(--ride-column-active-ink);
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-bottom-content-panel .lm-TabBar {
+    display: flex !important;
+    min-height: 32px !important;
+    height: 32px !important;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light #theia-app-shell,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-statusBar,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-bottom-content-panel,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-right-content-panel,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-main-content-panel .lm-TabBar {
+    background: #f1f5fb !important;
+    backdrop-filter: none;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light #theia-statusBar .area .element {
+    color: #465f7f;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light #theia-main-content-panel .lm-TabBar,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-main-content-panel .lm-TabBar .lm-TabBar-tab,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-bottom-content-panel .lm-TabBar {
+    background: #f1f5fa !important;
+    border-color: var(--ride-column-border) !important;
+    color: #405772;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light #theia-main-content-panel .lm-TabBar .lm-TabBar-tab.lm-mod-current {
+    background: #fff !important;
+    color: #203755;
+    box-shadow: inset 0 2px #3671c6;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-main-content-panel .lm-TabBar.theia-app-centers {
+    background: var(--ride-tabs-surface) !important;
+    border-color: var(--ride-column-border) !important;
+    backdrop-filter: none;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-main-content-panel .lm-TabBar-tabLabel {
+    font-size: 14px;
+}
+
+body[data-ride-workbench-layout="continuous"] #theia-main-content-panel .lm-TabBar-tab.lm-mod-current .lm-TabBar-tabLabel {
+    font-weight: 600;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light :is(.xterm, .xterm-screen, .xterm-viewport),
+body[data-ride-workbench-layout="continuous"].theia-light :is(input, textarea, .theia-input) {
+    background: #fff !important;
+    color: #24374f;
+    border-color: var(--ride-column-border) !important;
+    backdrop-filter: none;
+}
+
+body[data-ride-workbench-layout="continuous"].theia-light .monaco-editor .line-numbers,
+body[data-ride-workbench-layout="continuous"].theia-light #theia-bottom-content-panel .lm-TabBar-tab.lm-mod-current {
+    color: #285f9a;
+}
+
+/* AppKit provides the shared 20% backdrop and the opaque fallback. */
+html:has(> body[data-ride-glass-theme]),
+body[data-ride-glass-theme],
+body[data-ride-glass-theme][data-ride-workbench-layout] :is(#theia-app-shell, #theia-main-content-panel, #theia-left-content-panel, #theia-right-content-panel, #theia-bottom-content-panel, #theia-statusBar),
+body[data-ride-glass-theme][data-ride-workbench-layout] #theia-app-shell :is(.ride-activity-rail, .ride-content-header, .theia-side-panel, .theia-sidepanel-toolbar, .ride-right-stack, .ride-stack-section, .ride-stack-header, .lm-TabBar, .lm-DockPanel-widget, .theia-breadcrumbs, .terminal-container, .xterm, .xterm-screen, .xterm-viewport) {
+    background: transparent !important;
+    backdrop-filter: none;
+}
+
+body[data-ride-glass-theme] {
+    --ride-glass-tint: 20 24 33;
+    --ride-pane-surface: transparent;
+    --ride-rail-surface: transparent;
+    --ride-header-surface: transparent;
+    --ride-tabs-surface: transparent;
+}
+
+body[data-ride-glass-theme="light"] {
+    --ride-glass-tint: 238 243 250;
+}
+
+/* A single 50% layer over the native 20% backdrop gives the content editor 10%. */
+body[data-ride-glass-theme] #theia-main-content-panel .lm-DockPanel-widget.theia-editor .monaco-editor {
+    background: rgb(var(--ride-glass-tint) / 50%) !important;
+}
+
+body[data-ride-glass-theme] #theia-main-content-panel .lm-DockPanel-widget.theia-editor :is(.monaco-editor-background, .margin, .inputarea.ime-input) {
+    background-color: transparent !important;
+}

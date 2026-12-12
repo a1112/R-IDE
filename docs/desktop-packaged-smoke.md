@@ -12,9 +12,26 @@ Packaged interaction smoke 与另外两类检查不同：
 | Startup measurement | 启动真实包，测量启动里程碑和进程树指标 | 不执行完整 IDE 功能序列 |
 | Packaged interaction smoke | 启动真实包并执行固定 IDE 操作，验证报告、日志、退出和进程清理 | 不代表其他 OS、其他 profile 或其他场景也已通过 |
 
+## macOS 安装包与重启验收
+
+从 `app` 运行 `npm run build:tauri`，在 `applications/tauri/src-tauri/target/release/bundle/dmg/` 取出匹配目标架构的 `.dmg`。记录构建提交和安装包的 SHA-256。从磁盘映像将 `R-IDE.app` 复制到隔离目录，另取一份真实 Git 工程副本。将 `ride_app` 设为安装后应用的完整路径，`ride_config` 设为本次的临时配置目录。两次启动使用相同的变量值。
+
+从 `app` 运行 `npm --workspace applications/tauri run verify -- --macos-app "$ride_app"`，校验安装后的前后端和插件入口。默认插件集包含 Git、Git Base 和 Markdown 预览。若构建报告插件入口缺失，用空的隔离插件目录重新获取固定版本。下载器会跳过已经存在的部分插件，旧缓存仍可留作排查。
+
+可用 `npm run smoke:tauri-packaged -- --scenario critical-empty --executable "$ride_app/Contents/MacOS/ride-tauri"` 验证集成终端和 Git 插件命令。runner 默认把应用配置放入本次临时目录。
+
+```sh
+open -n -a "$ride_app" --env "RIDE_CONFIG_DIR=$ride_config"
+```
+
+1. 确认工作台进入可操作状态，在应用内打开工程副本。打开两个已跟踪文件并记下活动标签。
+2. 在 Markdown 文件的编辑器工具栏打开侧边预览，确认标题、列表和表格已渲染。
+3. 在集成终端运行 `pwd` 和 `printf '%s\n' RIDE_MACOS_P2_OK`，确认路径为工程根目录且终端显示标记。
+4. 用窗口关闭按钮或 `⌘Q` 退出，等主进程及其 Node 后端退出。用同一条命令重开，检查工程根目录、两个文件标签和活动标签，再新开终端复查。记录两次 PID 和重启前后的结果。
+
 ## Windows 前置条件
 
-真实交互 smoke 当前要求 Windows，并需要可用的交互式桌面会话。运行前准备 Node.js 22+、Yarn 1.x、Rust stable、Git、Visual Studio C++ Build Tools、Windows SDK 和 WebView2 Runtime。
+真实交互 smoke 当前要求 Windows，并需要可用的交互式桌面会话。从源码构建时准备 Node.js 24+、Yarn 1.x、Rust stable、Git、Visual Studio C++ Build Tools、Windows SDK 和 WebView2 Runtime。
 
 在仓库的 `app` 目录安装依赖并下载插件：
 
@@ -78,6 +95,41 @@ npm run smoke:tauri-packaged -- --scenario full-file
 ```
 
 这些命令只是操作说明；本文不把尚未实际运行的本地场景预先记录为通过。
+
+## Windows 安装包与重启验收
+
+在有交互桌面和 WebView2 Runtime 的目标 Windows 上，用同一安装包完成连续两次启动。优先使用目标机上的测试账户或测试 VM。从 CI 的 `tauri-windows-x64` 归档或 Windows 本机 `target/release/bundle/` 取出与目标架构匹配的 NSIS 或 MSI 安装包，记录构建提交、安装包文件名、SHA-256 和签名状态。完成安装后，从安装位置找到 `ride-tauri.exe`。
+
+在 PowerShell 中用真实 Git 工程的独立副本准备验收数据。`RIDE_CONFIG_DIR` 在两次启动间保持一致，用于隔离 Theia 的配置与最近工程记录。以下命令中的路径替换为本次实际使用的文件和仓库。
+
+```powershell
+$installer = '<本次使用的安装包完整路径>'
+$installedExe = '<安装位置下 ride-tauri.exe 的完整路径>'
+$caseRoot = Join-Path $env:TEMP ('ride-p2-' + [guid]::NewGuid().ToString('N'))
+$workspace = Join-Path $caseRoot 'R-IDE Test Project'
+New-Item -ItemType Directory -Path $caseRoot | Out-Null
+git clone --no-hardlinks '<已获准使用的 Git 仓库或本地副本>' $workspace
+if ($LASTEXITCODE -ne 0) { throw '工程副本准备失败' }
+$env:RIDE_CONFIG_DIR = Join-Path $caseRoot 'config'
+Get-FileHash -LiteralPath $installer -Algorithm SHA256
+Get-AuthenticodeSignature -LiteralPath $installer | Select-Object Status
+git -C $workspace rev-parse HEAD
+$first = Start-Process -FilePath $installedExe -PassThru
+$first | Select-Object Id, StartTime
+```
+
+1. 等待完整工作台可操作。在应用内打开 `$workspace` 文件夹，确认 Explorer 根目录和内容。从工程中双击打开两个已跟踪文件以保留标签，记下最后激活的文件和标签顺序。用 R-IDE 仓库时可选 `README.md` 和 `app/package.json`。
+2. 在集成终端的 PowerShell 中执行 `Get-Location` 和 `Write-Output 'RIDE_P2_TERMINAL_OK'`。验收证据应同时包含工程路径和实际命令输出。
+3. 用窗口关闭按钮正常退出。在同一个外部 PowerShell 中等待原进程退出，然后用同一个安装版程序和配置目录重新启动。两次启动都使用空参数。
+
+   ```powershell
+   if (-not $first.WaitForExit(30000)) { throw '首次启动进程未在 30 秒内退出' }
+   $first | Select-Object Id, ExitCode
+   $second = Start-Process -FilePath $installedExe -PassThru
+   $second | Select-Object Id, StartTime
+   ```
+
+4. 在重启后的工作台第一次稳定时记录工程根目录、两个已打开文件、标签顺序与激活标签，再新开一个集成终端复查路径和输出。为每项记录通过或失败，并保存重启前后能辨认工程和标签的截图以及两次启动的 PID。终端验收以能运行命令为准。
 
 ## Runner 参数
 

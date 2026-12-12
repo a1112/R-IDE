@@ -121,11 +121,17 @@ export interface RideOpenRequest {
     source: RideOpenRequestSource;
     workspace: string;
     files: string[];
+    explicitWorkspace?: true;
 }
 
 export interface RideOpenRequestObservation {
     readonly source: RideOpenRequestSource;
     readonly relativePath: string;
+}
+
+export interface RideEditableWidgetFocus {
+    readonly onFocusChanged: Event<boolean>;
+    isFocused(): boolean;
 }
 
 interface RideOpenRequestState {
@@ -158,6 +164,8 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
     protected unlisten: (() => void) | undefined;
     protected requestChain = Promise.resolve();
     protected diagnosticChain = Promise.resolve();
+    protected shellMilestone = Promise.resolve();
+    protected targetMilestone = Promise.resolve();
     protected readonly scheduledDiagnosticPhases = new Set<RideStartupDiagnosticPhase>();
     protected acceptedOpenRequest = false;
     protected targetFileOpened = false;
@@ -183,7 +191,8 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
         protected readonly startHostedPluginResolution: () => void = () => undefined,
         protected readonly pluginDeployment?: RidePluginDeploymentScheduler,
         protected readonly deferredWorkScheduler: RideDeferredWorkScheduler = DEFAULT_RIDE_DEFERRED_WORK_SCHEDULER,
-        protected readonly startupDiagnosticReporter: StartupDiagnosticReporter = reportRideStartupDiagnostic
+        protected readonly startupDiagnosticReporter: StartupDiagnosticReporter = reportRideStartupDiagnostic,
+        protected readonly getEditableWidgetFocus?: (widget: object) => RideEditableWidgetFocus | undefined
     ) {
         this.storage = storage ?? window.sessionStorage;
         this.initializationComplete = new Promise(resolve => {
@@ -199,39 +208,31 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
         }
         this.started = true;
         this.reportStartupDiagnostic('frontend_initialization_started');
-        this.initializeAfterShellAttached().catch(error => this.reportInitializationFailure(error));
+        const listener = this.installOpenRequestListener();
+        this.initializeAfterShellAttached(listener).catch(error => this.reportInitializationFailure(error));
     }
 
-    protected async initializeAfterShellAttached(): Promise<void> {
+    protected async initializeAfterShellAttached(listener: Promise<void>): Promise<void> {
         await this.applicationState.reachedState('attached_shell');
         if (this.disposed) {
             return;
         }
         this.reportStartupDiagnostic('attached_shell_resolved');
-        await this.reportStartupMilestone('frontend_shell_attached');
+        this.shellMilestone = this.reportStartupMilestone('frontend_shell_attached');
+        await Promise.all([
+            this.workspaceService.ready.then(() => this.reportStartupDiagnostic('workspace_ready')),
+            listener
+        ]);
         if (this.disposed) {
             return;
         }
-        await this.workspaceService.ready;
-        if (this.disposed) {
-            return;
+        let nativeReady: Promise<void> | undefined;
+        if (this.unlisten) {
+            this.reportStartupDiagnostic('native_listener_installed');
+            nativeReady = this.nativeChrome.notifyFrontendReady().catch(error => this.reportInitializationFailure(error));
         }
-        this.reportStartupDiagnostic('workspace_ready');
-        try {
-            const unlisten = await this.nativeChrome.listenForOpenRequests(request => this.enqueueAfterInitialization(request));
-            if (this.disposed) {
-                unlisten();
-            } else {
-                this.unlisten = unlisten;
-                this.reportStartupDiagnostic('native_listener_installed');
-                await this.nativeChrome.notifyFrontendReady();
-            }
-        } catch (error) {
-            await this.messageService.error(`R-IDE could not listen for file-open requests: ${errorMessage(error)}`);
-        }
-        if (this.disposed) {
-            return;
-        }
+        // Native requests are dispatched before the ready invocation replies. A
+        // delivered request only needs to wait for any stored requests to finish.
         let restoredPending = false;
         try {
             restoredPending = await this.restorePendingRequest();
@@ -241,15 +242,35 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
         if (this.disposed) {
             return;
         }
-        if (!restoredPending && !this.disposed) {
-            await this.nativeChrome.waitForFrontendReadyNotification();
+        if (!restoredPending) {
+            if (nativeReady) {
+                await nativeReady;
+                await this.nativeChrome.waitForFrontendReadyNotification();
+            }
             if (!this.disposed && !this.acceptedOpenRequest) {
                 this.schedulePluginFallback();
             }
         }
     }
 
+    protected async installOpenRequestListener(): Promise<void> {
+        try {
+            const unlisten = await this.nativeChrome.listenForOpenRequests(request => this.enqueueAfterInitialization(request));
+            if (this.disposed) {
+                unlisten();
+                return;
+            }
+            this.unlisten = unlisten;
+        } catch (error) {
+            await this.reportErrorSafely(
+                `R-IDE could not listen for file-open requests: ${errorMessage(error)}`,
+                '[R-IDE] Failed to report a file-open listener failure.'
+            );
+        }
+    }
+
     protected reportInitializationFailure(error: unknown): void {
+        this.dispose();
         try {
             this.messageService
                 .error(`R-IDE could not initialize file-open activation: ${errorMessage(error)}`)
@@ -306,7 +327,7 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
             return;
         }
 
-        const currentWorkspace = this.isCurrentWorkspace(request.workspace);
+        const currentWorkspace = this.isCurrentWorkspace(request);
         const nextState: RideOpenRequestState = {
             version: 2,
             lastConsumed: request.id,
@@ -366,22 +387,24 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
     }
 
     protected async openFiles(request: RideOpenRequest): Promise<void> {
+        if (request.files.length === 0) {
+            this.schedulePluginFallback();
+            return;
+        }
         this.cancelPluginFallback();
         this.reportStartupDiagnostic('initial_request_selected');
         this.reportStartupDiagnostic('target_open_started');
-        let targetWidgetId: string | undefined;
+        let targetWidget: { id: string } | undefined;
         let targetFile: string | undefined;
         let activatedTargetFile: string | undefined;
-        let openedTarget = false;
         let editableTarget = false;
         const options: WidgetOpenerOptions = { mode: 'open' };
         try {
             for (const file of request.files) {
                 try {
                     const opened = await open(this.openerService, FileUri.create(file), options);
-                    openedTarget = true;
                     if (hasWidgetId(opened)) {
-                        targetWidgetId = opened.id;
+                        targetWidget = opened;
                         targetFile = file;
                     }
                 } catch (error) {
@@ -391,11 +414,24 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
                     );
                 }
             }
-            if (targetWidgetId) {
+            if (targetWidget) {
                 this.reportStartupDiagnostic('target_model_resolved');
+                let focusListener: Disposable | undefined;
                 try {
-                    await this.shell.activateWidget(targetWidgetId);
-                    editableTarget = true;
+                    const focus = this.getEditableWidgetFocus?.(targetWidget);
+                    let hadEditableFocus = false;
+                    // Shell activation also waits for panel updates. Text focus
+                    // can have been reached before that promise settles.
+                    focusListener = focus?.onFocusChanged(focused => {
+                        if (focused && focus.isFocused()) {
+                            hadEditableFocus = true;
+                        }
+                    });
+                    const widget = await this.shell.activateWidget(targetWidget.id);
+                    if (!widget) {
+                        throw new Error('The editor did not become active.');
+                    }
+                    editableTarget = !this.getEditableWidgetFocus || hadEditableFocus || focus?.isFocused() === true;
                     activatedTargetFile = targetFile;
                     this.reportStartupDiagnostic('target_widget_activated');
                 } catch (error) {
@@ -403,26 +439,25 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
                         `R-IDE could not activate the opened target: ${errorMessage(error)}`,
                         '[R-IDE] Failed to report a target-activation failure.'
                     );
+                } finally {
+                    focusListener?.dispose();
                 }
-            } else {
-                editableTarget = openedTarget;
             }
-            if (editableTarget) {
+            if (activatedTargetFile) {
                 this.targetFileOpened = true;
-                if (activatedTargetFile) {
+                if (editableTarget) {
                     this.reportStartupDiagnostic('target_milestone_requested');
+                    this.targetMilestone = this.reportStartupMilestone('target_file_opened');
                 }
-                await this.reportStartupMilestone('target_file_opened');
-                this.schedulePluginActivationAfterYield();
-                const observation = activatedTargetFile
-                    ? createOpenRequestObservation(request, activatedTargetFile)
-                    : undefined;
+                queueMicrotask(() => this.schedulePluginActivationAfterYield());
+                await this.targetMilestone;
+                const observation = createOpenRequestObservation(request, activatedTargetFile);
                 if (observation && !this.disposed) {
                     this.didOpenRequestEmitter.fire(observation);
                 }
             }
         } finally {
-            if (!editableTarget) {
+            if (!activatedTargetFile) {
                 this.schedulePluginFallback();
             }
         }
@@ -530,6 +565,12 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
 
     protected async reportStartupMilestone(milestone: RideStartupMilestone): Promise<void> {
         try {
+            if (milestone !== 'frontend_shell_attached') {
+                await this.shellMilestone;
+            }
+            if (milestone === 'plugins_started' || milestone === 'plugins_ready') {
+                await this.targetMilestone;
+            }
             await this.startupMilestoneReporter(milestone);
         } catch (error) {
             console.warn(`[R-IDE] Failed to report startup milestone ${milestone}.`, error);
@@ -688,7 +729,7 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
                     return;
                 }
                 const request = state.requests[0];
-                if (!this.isCurrentWorkspace(request.workspace)) {
+                if (!this.isCurrentWorkspace(request)) {
                     currentWindowFailure = !await this.openWorkspaceForHandoff(request.workspace);
                     return;
                 }
@@ -719,15 +760,21 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
             || !isCanonicalU64(payload.id)
             || !isRideOpenRequestSource(payload.source)
             || typeof payload.workspace !== 'string'
-            || !isNonEmptyStringArray(payload.files)
+            || payload.explicitWorkspace !== undefined && payload.explicitWorkspace !== true
+            || !isStringArray(payload.files)
             || payload.files.some(hasTrailingDirectorySeparator)) {
             return undefined;
         }
 
         const workspace = normalizeNativePath(payload.workspace);
         const files = payload.files.map(normalizeNativePath);
-        const firstFile = files[0];
-        if (!workspace || !firstFile || files.some(file => !file) || !isImmediateParentPath(workspace, firstFile)) {
+        if (!workspace || !files.every(isNormalizedNativePath)) {
+            return undefined;
+        }
+        const explicitWorkspace = payload.explicitWorkspace === true;
+        if (explicitWorkspace
+            ? files.some(file => relativeToWorkspace(workspace, file) === undefined)
+            : !files[0] || !isImmediateParentPath(workspace, files[0])) {
             return undefined;
         }
 
@@ -735,24 +782,35 @@ export class RideOpenRequestContribution implements FrontendApplicationContribut
             id: payload.id,
             source: payload.source,
             workspace: workspace.fileSystemPath,
-            files: files.map(file => file!.fileSystemPath)
+            files: files.map(file => file.fileSystemPath),
+            ...(explicitWorkspace ? { explicitWorkspace: true } : {})
         };
     }
 
-    protected isCurrentWorkspace(workspacePath: string): boolean {
-        const current = this.workspaceService.workspace?.resource;
+    protected isCurrentWorkspace(request: RideOpenRequest): boolean {
+        const workspace = this.workspaceService.workspace;
+        const current = workspace?.resource;
         if (!current || current.scheme !== 'file') {
             return false;
         }
-        const requestedWorkspace = normalizeNativePath(workspacePath);
+        const requestedWorkspace = normalizeNativePath(request.workspace);
         const currentWorkspace = requestedWorkspace
             ? normalizeNativePath(requestedWorkspace.windows ? FileUri.fsPath(current) : current.path.toString())
             : undefined;
-        return !!requestedWorkspace
-            && !!currentWorkspace
-            && requestedWorkspace.windows === currentWorkspace.windows
-            && requestedWorkspace.comparisonPath === currentWorkspace.comparisonPath;
+        if (!requestedWorkspace || !currentWorkspace || requestedWorkspace.windows !== currentWorkspace.windows) {
+            return false;
+        }
+        if (requestedWorkspace.comparisonPath === currentWorkspace.comparisonPath) {
+            return true;
+        }
+        // A forwarded file under an already open project does not switch the
+        // window to its containing subfolder. Explicit folder requests still do.
+        return !request.explicitWorkspace && workspace?.isDirectory === true && request.files.every(file => {
+            const normalized = normalizeNativePath(file);
+            return normalized && relativeToWorkspace(currentWorkspace, normalized) !== undefined;
+        });
     }
+
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -763,8 +821,8 @@ function isRideOpenRequestSource(value: unknown): value is RideOpenRequestSource
     return value === 'initial' || value === 'singleInstance' || value === 'openedUrl';
 }
 
-function isNonEmptyStringArray(value: unknown): value is string[] {
-    if (!Array.isArray(value) || value.length === 0) {
+function isStringArray(value: unknown): value is string[] {
+    if (!Array.isArray(value)) {
         return false;
     }
     for (let index = 0; index < value.length; index++) {
@@ -840,13 +898,24 @@ function normalizeNativePath(value: string): NormalizedNativePath | undefined {
     };
 }
 
-function isImmediateParentPath(parent: NormalizedNativePath, child: NormalizedNativePath): boolean {
+function isNormalizedNativePath(value: NormalizedNativePath | undefined): value is NormalizedNativePath {
+    return value !== undefined;
+}
+
+function relativeToWorkspace(parent: NormalizedNativePath, child: NormalizedNativePath): string | undefined {
     if (parent.windows !== child.windows) {
-        return false;
+        return undefined;
     }
     const prefix = parent.comparisonPath.endsWith('/') ? parent.comparisonPath : `${parent.comparisonPath}/`;
-    const relativePath = child.comparisonPath.slice(prefix.length);
-    return child.comparisonPath.startsWith(prefix) && !!relativePath && !relativePath.includes('/');
+    if (!child.comparisonPath.startsWith(prefix) || child.comparisonPath.length === prefix.length) {
+        return undefined;
+    }
+    return child.fileSystemPath.slice(parent.fileSystemPath.endsWith('/') ? parent.fileSystemPath.length : parent.fileSystemPath.length + 1);
+}
+
+function isImmediateParentPath(parent: NormalizedNativePath, child: NormalizedNativePath): boolean {
+    const relativePath = relativeToWorkspace(parent, child);
+    return relativePath !== undefined && !relativePath.includes('/');
 }
 
 function createOpenRequestObservation(
@@ -855,15 +924,13 @@ function createOpenRequestObservation(
 ): RideOpenRequestObservation | undefined {
     const workspace = normalizeNativePath(request.workspace);
     const file = normalizeNativePath(targetFile);
-    if (!workspace || !file || !isImmediateParentPath(workspace, file)) {
+    const relativePath = workspace && file ? relativeToWorkspace(workspace, file) : undefined;
+    if (!relativePath || (!request.explicitWorkspace && relativePath.includes('/'))) {
         return undefined;
     }
-    const prefixLength = workspace.fileSystemPath.endsWith('/')
-        ? workspace.fileSystemPath.length
-        : workspace.fileSystemPath.length + 1;
     return {
         source: request.source,
-        relativePath: file.fileSystemPath.slice(prefixLength)
+        relativePath
     };
 }
 
@@ -876,17 +943,23 @@ function errorMessage(error: unknown): string {
 }
 
 export async function reportRideStartupMilestone(milestone: RideStartupMilestone): Promise<void> {
-    if (typeof window !== 'object' || !isTauriRuntime()) {
+    if (desktopTiming()?.metrics === false || typeof window !== 'object' || !isTauriRuntime()) {
         return;
     }
     await invoke('ride_record_startup_milestone', { milestone });
 }
 
 export async function reportRideStartupDiagnostic(phase: RideStartupDiagnosticPhase): Promise<void> {
-    if (typeof window !== 'object' || !isTauriRuntime()) {
+    if (desktopTiming()?.diagnostics === false || typeof window !== 'object' || !isTauriRuntime()) {
         return;
     }
     await invoke('ride_record_startup_diagnostic', { phase });
+}
+
+function desktopTiming(): { metrics: boolean; diagnostics: boolean } | undefined {
+    return (globalThis as typeof globalThis & {
+        __rideDesktopContext?: { metrics: boolean; diagnostics: boolean }
+    }).__rideDesktopContext;
 }
 
 function observePluginPromise(promise: Promise<void>): Promise<ObservedPluginPromise> {

@@ -20,6 +20,7 @@ import {
     RideOpenRequest,
     RideOpenRequestContribution,
     RideDeferredWorkScheduler,
+    RideEditableWidgetFocus,
     RidePluginDeploymentScheduler,
     RideStartupDiagnosticPhase,
     RideStartupMilestone,
@@ -89,9 +90,9 @@ class FakeWorkspaceService {
     legacyOpenCalls = 0;
     openWorkspaceCalls = 0;
     ready: Promise<void> = Promise.resolve();
-    workspace: { resource: URI } | undefined;
+    workspace: { resource: URI; isDirectory?: boolean } | undefined;
 
-    constructor(workspace: { resource: URI } | undefined) {
+    constructor(workspace: { resource: URI; isDirectory?: boolean } | undefined) {
         this.workspace = workspace;
     }
 
@@ -292,10 +293,10 @@ class FakeShell {
 
     constructor(protected readonly onActivate: (id: string) => void | Promise<void> = () => undefined) { }
 
-    async activateWidget(id: string): Promise<undefined> {
+    async activateWidget(id: string): Promise<{ id: string } | undefined> {
         this.activated.push(id);
         await this.onActivate(id);
-        return undefined;
+        return { id };
     }
 }
 
@@ -307,7 +308,8 @@ class FakeNativeChrome {
 
     constructor(
         protected readonly onListen: () => void = () => undefined,
-        protected readonly frontendReady: Promise<void> = Promise.resolve()
+        protected readonly frontendReady: Promise<void> = Promise.resolve(),
+        protected readonly notificationResponse: Promise<void> = Promise.resolve()
     ) { }
 
     async listenForOpenRequests(handler: (request: RideOpenRequest) => void): Promise<() => void> {
@@ -326,6 +328,7 @@ class FakeNativeChrome {
 
     async notifyFrontendReady(): Promise<void> {
         this.frontendReadyNotifications++;
+        await this.notificationResponse;
     }
 
     emit(payload: unknown): void {
@@ -383,7 +386,8 @@ function createContribution(
     startHostedPluginResolution: () => void = () => undefined,
     onActivate: (id: string) => void | Promise<void> = () => undefined,
     reportStartupDiagnostic: (phase: RideStartupDiagnosticPhase) => Promise<void>
-        = async () => undefined
+        = async () => undefined,
+    getEditableWidgetFocus?: (widget: object) => RideEditableWidgetFocus | undefined
 ): {
     contribution: TestRideOpenRequestContribution;
     workspace: FakeWorkspaceService;
@@ -398,7 +402,7 @@ function createContribution(
     hostedPlugins: FakeHostedPluginSupport | Promise<FakeHostedPluginSupport>;
     events: string[];
 } {
-    const workspace = new FakeWorkspaceService({ resource: createTestFileUri(workspacePath) });
+    const workspace = new FakeWorkspaceService({ resource: createTestFileUri(workspacePath), isDirectory: true });
     const events: string[] = [];
     const openers = new FakeOpenerService(async uri => {
         events.push(`open:${uri.path.toString()}`);
@@ -430,7 +434,8 @@ function createContribution(
         async phase => {
             diagnostics.push(phase);
             await reportStartupDiagnostic(phase);
-        }
+        },
+        getEditableWidgetFocus
     );
     return {
         contribution,
@@ -601,6 +606,35 @@ test('target startup yields before resolving and deploying plugins in canonical 
         'resolve:plugin-server',
         'deploy:plugins'
     ]);
+});
+
+test('editable focus starts plugin work while the target metric is pending and orders published milestones', async () => {
+    const targetMetric = deferred<void>();
+    const hosted = new FakeHostedPluginSupport();
+    let pluginResolutionStarted = false;
+    const context = createContribution(
+        '/project', undefined, undefined, async milestone => {
+            if (milestone === 'target_file_opened') {
+                await targetMetric.promise;
+            }
+        }, undefined, hosted, undefined, undefined, undefined, () => {
+            pluginResolutionStarted = true;
+            hosted.resolveWillStart();
+            hosted.resolveDidStart();
+        }
+    );
+
+    context.contribution.onStart();
+    await flushLifecycle();
+    context.native.emit({ id: '63', source: 'initial', workspace: '/project', files: ['/project/plugins.R'] });
+    await flushLifecycle();
+    assert.equal(pluginResolutionStarted, true);
+    assert.deepEqual(context.milestones, ['frontend_shell_attached', 'target_file_opened']);
+
+    targetMetric.resolve();
+    await flushLifecycle();
+    assert.deepEqual(context.milestones, ['frontend_shell_attached', 'target_file_opened', 'plugins_started', 'plugins_ready']);
+    context.contribution.onStop();
 });
 
 test('plugin demand starts both deferred resolutions immediately and remains idempotent after yield', async () => {
@@ -1196,6 +1230,125 @@ test('native initial intent delivery starts as soon as its listener is installed
     assert.equal(native.frontendReadyNotifications, 1);
 });
 
+test('registers while the workspace loads and releases native intents only after the workspace is usable', async () => {
+    const context = createContribution('/project');
+    const workspace = deferred<void>();
+    context.workspace.ready = workspace.promise;
+    context.contribution.onStart();
+    await flushLifecycle();
+    assert.equal(context.native.registrations, 1);
+    assert.equal(context.native.frontendReadyNotifications, 0);
+    workspace.resolve();
+    await flushLifecycle();
+    assert.equal(context.native.frontendReadyNotifications, 1);
+});
+
+test('opens a delivered target while shell telemetry and the native ready reply are pending', async () => {
+    const shellReport = deferred<void>();
+    const nativeReply = deferred<void>();
+    const native = new FakeNativeChrome(() => undefined, nativeReply.promise, nativeReply.promise);
+    const context = createContribution(
+        '/project', new MemoryStorage(), () => undefined,
+        async milestone => {
+            if (milestone === 'frontend_shell_attached') {
+                await shellReport.promise;
+            }
+        },
+        new FakeApplicationStateService(), new FakeHostedPluginSupport(), undefined, native
+    );
+
+    context.contribution.onStart();
+    await flushLifecycle();
+    assert.equal(native.frontendReadyNotifications, 1);
+    native.emit({ id: '61', source: 'initial', workspace: '/project', files: ['/project/startup.R'] });
+    await flushLifecycle();
+
+    assert.deepEqual(context.openers.opened.map(({ uri }) => FileUri.fsPath(uri)), ['/project/startup.R']);
+    assert.equal(context.shell.activated.length, 1);
+    assert.deepEqual(context.milestones, ['frontend_shell_attached']);
+
+    shellReport.resolve();
+    await flushLifecycle();
+    assert.deepEqual(context.milestones, ['frontend_shell_attached', 'target_file_opened']);
+    nativeReply.resolve();
+    await flushLifecycle();
+    context.contribution.onStop();
+});
+
+test('an active read-only editor still reports the request observation without measuring editable readiness', async () => {
+    const context = createContribution(
+        '/project', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, () => ({
+            isFocused: () => false,
+            onFocusChanged: listener => {
+                listener(true);
+                return { dispose: () => undefined };
+            }
+        })
+    );
+    const observations: unknown[] = [];
+    const subscription = context.contribution.onDidOpenRequest(event => observations.push(event));
+    context.contribution.onStart();
+    await flushLifecycle();
+    context.native.emit({ id: '65', source: 'initial', workspace: '/project', files: ['/project/readonly.R'] });
+    await flushLifecycle();
+    assert.deepEqual(context.shell.activated, ['editor-1']);
+    assert.deepEqual(context.milestones, ['frontend_shell_attached']);
+    assert.deepEqual(observations, [{ source: 'initial', relativePath: 'readonly.R' }]);
+    subscription.dispose();
+    context.contribution.onStop();
+});
+
+test('writable text focus observed during activation counts even if focus changes before panel updates finish', async () => {
+    let onFocus: ((focused: boolean) => void) | undefined;
+    let isFocused = false;
+    let disposals = 0;
+    const context = createContribution(
+        '/project', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, () => {
+            assert.ok(onFocus);
+            isFocused = true;
+            onFocus(true);
+            isFocused = false;
+            onFocus(false);
+        }, undefined, widget => {
+            assert.deepEqual(widget, { id: 'editor-1' });
+            return {
+                isFocused: () => isFocused,
+                onFocusChanged: listener => {
+                    onFocus = listener;
+                    return { dispose: () => { disposals++; } };
+                }
+            };
+        }
+    );
+
+    await context.contribution.handleOpenRequest({
+        id: '66', source: 'initial', workspace: '/project', files: ['/project/focus.R']
+    });
+    assert.deepEqual(context.milestones, ['target_file_opened']);
+    assert.equal(disposals, 1);
+    context.contribution.onStop();
+});
+
+test('a focus subscription is released when widget activation times out', async () => {
+    let disposals = 0;
+    const context = createContribution(
+        '/project', undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, () => ({
+            isFocused: () => false,
+            onFocusChanged: () => ({ dispose: () => { disposals++; } })
+        })
+    );
+    context.shell.activateWidget = async () => undefined;
+    await context.contribution.handleOpenRequest({
+        id: '67', source: 'initial', workspace: '/project', files: ['/project/timeout.R']
+    });
+    assert.deepEqual(context.milestones, []);
+    assert.equal(disposals, 1);
+    context.contribution.onStop();
+});
+
 test('an initial native target received before frontend-ready suppresses the fallback timer', async () => {
     const frontendReady = deferred<void>();
     const opened = deferred<void>();
@@ -1488,6 +1641,92 @@ test('same-workspace requests preserve later files from other directories', asyn
     ]);
     assert.deepEqual(context.shell.activated, ['editor-2']);
     assert.deepEqual(context.messages.errors, []);
+});
+
+test('a forwarded nested file preserves the current project while an explicit nested folder switches to it', async () => {
+    const context = createContribution('/project');
+    await context.contribution.handleOpenRequest({
+        id: '1', source: 'singleInstance', workspace: '/project/src', files: ['/project/src/analysis.R']
+    });
+    assert.equal(context.workspace.openWorkspaceCalls, 0);
+    assert.deepEqual(context.openers.opened.map(entry => entry.uri.path.toString()), ['/project/src/analysis.R']);
+
+    const explicitFolder = {
+        id: '2', source: 'openedUrl', workspace: '/project/src', files: [], explicitWorkspace: true
+    };
+    await context.contribution.handleOpenRequest(explicitFolder);
+    assert.equal(context.workspace.openWorkspaceCalls, 1);
+    assert.deepEqual(context.workspace.opened[0].options, { preserveWindow: true });
+    assert.equal(context.workspace.opened[0].uri.path.toString(), '/project/src');
+    assert.deepEqual(readState(context.storage), stateEnvelope('2', explicitFolder));
+});
+
+test('an explicit project handoff opens nested files only after the project reload', async () => {
+    const storage = new MemoryStorage();
+    const oldWindow = createContribution('/old', storage);
+    const newWindow = createContribution('/project', storage);
+    const request = {
+        id: '3', source: 'singleInstance', workspace: '/project',
+        files: ['/project/src/analysis.R', '/project/data/summary.R'], explicitWorkspace: true
+    };
+    await oldWindow.contribution.handleOpenRequest(request);
+    assert.equal(oldWindow.workspace.openWorkspaceCalls, 1);
+    assert.deepEqual(oldWindow.openers.opened, []);
+    assert.deepEqual(readState(storage), stateEnvelope('3', request));
+
+    const observed: string[] = [];
+    newWindow.contribution.onDidOpenRequest(event => observed.push(event.relativePath));
+    assert.equal(await newWindow.contribution.restorePendingRequest(), true);
+    assert.deepEqual(readState(storage), stateEnvelope('3'));
+    assert.deepEqual(newWindow.openers.opened.map(entry => entry.uri.path.toString()), request.files);
+    assert.deepEqual(newWindow.shell.activated, ['editor-2']);
+    assert.deepEqual(observed, ['data/summary.R']);
+    assert.ok(newWindow.milestones.includes('target_file_opened'));
+});
+
+test('folder-only and saved workspace requests defer plugins without claiming a file was opened', async () => {
+    for (const project of ['/project', '/project/config.code-workspace']) {
+        const storage = new MemoryStorage();
+        const oldWindow = createContribution('/old', storage);
+        const events: string[] = [];
+        const { scheduler } = createPluginDeploymentScheduler(events);
+        const deferredWork = new FakeDeferredWorkScheduler();
+        const newWindow = createContribution(
+            project, storage, undefined, undefined, undefined, undefined, scheduler, undefined, deferredWork
+        );
+        await oldWindow.contribution.handleOpenRequest({
+            id: '4', source: 'openedUrl', workspace: project, files: [], explicitWorkspace: true
+        });
+        assert.equal(oldWindow.workspace.opened[0].uri.path.toString(), project);
+        assert.equal(await newWindow.contribution.restorePendingRequest(), true);
+        assert.deepEqual(readState(storage), stateEnvelope('4'));
+        assert.deepEqual(newWindow.openers.opened, []);
+        assert.equal(newWindow.milestones.length, 0);
+        assert.deepEqual(newWindow.diagnostics, []);
+        assert.equal(deferredWork.scheduledDelays.length, 1);
+
+        deferredWork.fireTimer();
+        await flushLifecycle();
+        assert.ok(events.length > 0);
+        assert.ok(!newWindow.milestones.includes('target_file_opened'));
+    }
+});
+
+test('explicit project requests reject files outside the canonical workspace and legacy empty requests', async () => {
+    const context = createContribution('/project');
+    for (const files of [
+        ['/project/subdir/nested.R', '/project-other/external.R'],
+        ['/project/../external.R'],
+        ['/project'],
+    ]) {
+        await context.contribution.handleOpenRequest({
+            id: '5', source: 'initial', workspace: '/project', explicitWorkspace: true, files
+        });
+    }
+    await context.contribution.handleOpenRequest({ id: '6', source: 'initial', workspace: '/project', files: [] });
+    assert.equal(context.messages.errors.length, 4);
+    assert.deepEqual(context.openers.opened, []);
+    assert.equal(readState(context.storage), undefined);
 });
 
 test('different-workspace requests persist only the typed handoff and switch without opening files early', async () => {
@@ -2376,7 +2615,7 @@ test('frontend contribution start schedules initialization without returning its
     context.contribution.onStop();
 });
 
-test('frontend initialization waits for attached shell before reporting, restoring, and listening', async () => {
+test('frontend initialization registers early and waits for the shell before restoring or handling requests', async () => {
     const storage = new MemoryStorage();
     storage.setItem(RIDE_OPEN_REQUEST_STATE_KEY, JSON.stringify(stateEnvelope('31', {
         id: '31',
@@ -2399,20 +2638,26 @@ test('frontend initialization waits for attached shell before reporting, restori
     assert.deepEqual(applicationState.reachedStates, ['attached_shell']);
     assert.deepEqual(context.milestones, []);
     assert.deepEqual(context.openers.opened, []);
-    assert.equal(context.native.registrations, 0);
+    assert.equal(context.native.registrations, 1);
+    assert.equal(context.native.frontendReadyNotifications, 0);
+    context.native.emit({ id: '32', source: 'singleInstance', workspace: '/project', files: ['/project/forwarded.R'] });
+    await flushLifecycle();
+    assert.deepEqual(context.openers.opened, []);
 
     applicationState.attach();
     await flushLifecycle();
     assert.deepEqual(context.events, [
-        'milestone:frontend_shell_attached',
         'listen',
+        'milestone:frontend_shell_attached',
         'open:/project/attached.R',
+        'milestone:target_file_opened',
+        'open:/project/forwarded.R',
         'milestone:target_file_opened'
     ]);
     assert.equal(context.native.registrations, 1);
 });
 
-test('attached-shell rejection is reported without restoring, listening, or leaking initialization', async () => {
+test('attached-shell rejection unlistens without restoring or notifying native readiness', async () => {
     const applicationState = new FakeApplicationStateService(false);
     const context = createContribution(
         '/project',
@@ -2426,7 +2671,9 @@ test('attached-shell rejection is reported without restoring, listening, or leak
     applicationState.reject(new Error('shell attachment failed'));
     await flushLifecycle();
 
-    assert.equal(context.native.registrations, 0);
+    assert.equal(context.native.registrations, 1);
+    assert.equal(context.native.unlistenCalls, 1);
+    assert.equal(context.native.frontendReadyNotifications, 0);
     assert.deepEqual(context.milestones, []);
     assert.equal(context.openers.opened.length, 0);
     assert.match(context.messages.errors[0], /shell attachment failed/);
@@ -2472,7 +2719,9 @@ test('disposing before shell attachment cancels deferred initialization', async 
     await flushLifecycle();
 
     assert.deepEqual(context.milestones, []);
-    assert.equal(context.native.registrations, 0);
+    assert.equal(context.native.registrations, 1);
+    assert.equal(context.native.unlistenCalls, 1);
+    assert.equal(context.native.frontendReadyNotifications, 0);
     assert.equal(context.openers.opened.length, 0);
 });
 

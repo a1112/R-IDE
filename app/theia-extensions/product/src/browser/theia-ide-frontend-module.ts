@@ -10,19 +10,22 @@
 import '../../src/browser/style/index.css';
 
 import { AIRegistryConfiguration } from '@theia/ai-registry/lib/common/ai-registry-configuration';
+import { isTauri } from '@tauri-apps/api/core';
 import { ApplicationShell, FrontendApplication, WidgetFactory } from '@theia/core/lib/browser';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
+import { StopReason } from '@theia/core/lib/common/frontend-application-state';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { AboutDialog } from '@theia/core/lib/browser/about-dialog';
 import { applyBranding } from './theia-ide-config';
 import { CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
-import { ContainerModule } from '@theia/core/shared/inversify';
+import { ContainerModule, injectable } from '@theia/core/shared/inversify';
 import { GettingStartedWidget } from '@theia/getting-started/lib/browser/getting-started-widget';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { MenuContribution, MenuModelRegistry } from '@theia/core/lib/common/menu';
 import { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import { TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { OpenerService } from '@theia/core/lib/browser/opener-service';
+import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { HostedPluginSupport } from '@theia/plugin-ext/lib/hosted/browser/hosted-plugin';
 import { TheiaIDEAboutDialog } from './theia-ide-about-dialog';
@@ -39,8 +42,28 @@ import {
 import { RideCodexPackagedSmokeDriver } from './ride-packaged-smoke';
 import { bindRideTerminalFrontendContribution } from './ride-terminal-frontend-contribution';
 
+@injectable()
+class RideDesktopWorkspaceService extends WorkspaceService {
+    protected override shouldPreserveWindow(): boolean {
+        // The desktop gateway has one workbench window. Switching projects
+        // must use Theia's reload and dirty-editor confirmation in that window.
+        return true;
+    }
+
+    protected override async reloadWindow(workspacePath: string): Promise<void> {
+        if (await this.windowService.isSafeToShutDown(StopReason.Reload)) {
+            this.windowService.setSafeToShutDown();
+            super.reloadWindow(workspacePath);
+        }
+    }
+}
+
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     applyBranding();
+
+    if (isTauri()) {
+        rebind(WorkspaceService).to(RideDesktopWorkspaceService).inSingletonScope();
+    }
 
     bind(TheiaIDEGettingStartedWidget).toSelf();
     bind(WidgetFactory).toDynamicValue(context => ({
@@ -89,7 +112,13 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
         hostedPlugins: HostedPluginSupport,
         messageService: MessageService,
         openerService: OpenerService,
-        workspaceService: WorkspaceService
+        workspaceService: WorkspaceService,
+        getEditableWidgetFocus: widget => widget instanceof EditorWidget ? {
+            onFocusChanged: widget.editor.onFocusChanged,
+            isFocused: () => widget.isAttached && widget.isVisible
+                && 'valid' in widget.editor.document && widget.editor.document.valid === true
+                && !widget.editor.isReadonly && widget.editor.isFocused()
+        } : undefined
     });
 
     if (isBound(AIRegistryConfiguration)) {

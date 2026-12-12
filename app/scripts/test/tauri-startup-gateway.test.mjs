@@ -13,7 +13,7 @@ const productionTauriDirectory = path.join(appDirectory, 'applications', 'tauri'
 const require = createRequire(import.meta.url);
 const { rewriteDesktopHtml } = require(path.join(productionTauriDirectory, 'copy-build-tree.js'));
 
-function createGeneratedFrontend() {
+function createGeneratedFrontend(sessionPreload = false) {
   const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'ride-startup-gateway-'));
   const tauriDirectory = path.join(fixture, 'applications', 'tauri');
   const sourceDirectory = path.join(fixture, 'applications', 'browser', 'lib', 'frontend');
@@ -29,12 +29,27 @@ function createGeneratedFrontend() {
     path.join(productionTauriDirectory, 'copy-build-tree.js'),
     path.join(tauriDirectory, 'copy-build-tree.js'),
   );
+  if (process.platform === 'darwin') {
+    const assetDirectory = path.join(tauriDirectory, 'src-tauri', 'icons', 'ride-monogram');
+    fs.mkdirSync(assetDirectory, { recursive: true });
+    fs.copyFileSync(
+      path.join(productionTauriDirectory, 'src-tauri', 'icons', 'ride-monogram', '512x512.png'),
+      path.join(assetDirectory, '512x512.png'),
+    );
+  }
   fs.writeFileSync(path.join(sourceDirectory, 'index.html'), `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8">
+  <link rel="icon" type="image/x-icon" href="./favicon.ico">
   <script>if (document.head) { document.head.dataset.favicon = 'unused'; }</script>
-</head><body><script type="module" src="./bundle.js" charset="utf-8"></script></body></html>`);
+</head><body><div class="theia-preload"><svg id="spinner"><path /></svg></div>
+  <script type="module" src="./bundle.js" charset="utf-8"${sessionPreload ? ' data-ride-session-preload' : ''}></script></body></html>`);
   fs.writeFileSync(path.join(sourceDirectory, 'bundle.js'), 'window.__rideBundleEvaluations = 1;');
   fs.writeFileSync(path.join(sourceDirectory, 'bundle.css'), 'body { color: inherit; }');
+  const pluginWebviewDirectory = path.resolve(sourceDirectory, '../webview/pre');
+  fs.mkdirSync(pluginWebviewDirectory, { recursive: true });
+  for (const file of ['index.html', 'main.js', 'host.js', 'service-worker.js', 'fake.html']) {
+    fs.writeFileSync(path.join(pluginWebviewDirectory, file), file);
+  }
 
   const generator = require(path.join(tauriDirectory, 'copy-frontend.js'));
   assert.equal(
@@ -48,6 +63,10 @@ function createGeneratedFrontend() {
     tauriFrontendDir: legacyDirectory,
     includeSourceMaps: false,
   });
+  if (process.platform === 'darwin') {
+    assert.equal(fs.readFileSync(path.join(gatewayDirectory, 'webview', 'index.html'), 'utf8'), 'index.html');
+    assert.equal(fs.readFileSync(path.join(gatewayDirectory, 'webview', 'service-worker.js'), 'utf8'), 'service-worker.js');
+  }
   return { fixture, gatewayDirectory, legacyDirectory };
 }
 
@@ -226,35 +245,24 @@ test('generates one gateway document while retaining the explicit legacy fronten
 
   const html = fs.readFileSync(path.join(generated.gatewayDirectory, 'index.html'), 'utf8');
   const bridge = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-bootstrap.js'), 'utf8');
-  const afterBundle = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-after-bundle.js'), 'utf8');
+  const frontend = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-frontend.js'), 'utf8');
   const scripts = [...html.matchAll(/<script\b([^>]*)><\/script>/gi)].map(match => ({
     attributes: match[1],
-    fullTag: match[0],
-    index: match.index,
     source: /(?:^|\s)src=["']([^"']+)["']/i.exec(match[1])?.[1],
   }));
   const externalScripts = scripts.filter(script => script.source);
   const scriptSources = externalScripts.map(script => script.source);
 
-  assert.equal(scriptSources.filter(source => source === './bundle.js').length, 1);
-  assert.deepEqual(scriptSources, ['./ride-bootstrap.js', './bundle.js', './ride-after-bundle.js']);
-  const [bootstrapScript, bundleScript, afterBundleScript] = externalScripts;
-  assert.ok(bootstrapScript.index < bundleScript.index);
-  assert.match(bundleScript.attributes, /(?:^|\s)type=["']module["']/i);
-  assert.doesNotMatch(bundleScript.attributes, /(?:^|\s)async(?:\s|=|$)/i);
-  assert.match(afterBundleScript.attributes, /(?:^|\s)type=["']module["']/i);
-  assert.doesNotMatch(afterBundleScript.attributes, /(?:^|\s)async(?:\s|=|$)/i);
-  assert.match(
-    html.slice(bundleScript.index + bundleScript.fullTag.length, afterBundleScript.index),
-    /^\s*$/,
-  );
+  assert.deepEqual(scriptSources, ['./ride-bootstrap.js', './ride-frontend.js']);
+  assert.match(html, /<link rel="modulepreload" href="\.\/bundle\.js">/);
+  assert.match(externalScripts[1].attributes, /(?:^|\s)type=["']module["']/i);
   assert.match(html, /Content-Security-Policy/);
   assert.match(html, /connect-src 'self' data: http: https: ws: wss:/);
   assert.match(bridge, /localeId/);
   assert.match(bridge, /ride_locale/);
-  assert.equal(afterBundle.trim(), 'window.__rideStartup?.markBundleLoaded();');
+  assert.match(frontend, /waitForBackendSession\(\)[\s\S]+import\('\.\/bundle\.js'\)[\s\S]+markBundleLoaded\(\)/);
 
-  const gatewayOutput = [html, bridge, afterBundle].join('\n');
+  const gatewayOutput = [html, bridge, frontend].join('\n');
   assert.doesNotMatch(gatewayOutput, /127\.0\.0\.1:3000/);
   assert.doesNotMatch(gatewayOutput, /setTimeout\s*\(/);
   assert.doesNotMatch(gatewayOutput, /location\.(?:replace|reload)\s*\(/);
@@ -269,11 +277,46 @@ test('generates one gateway document while retaining the explicit legacy fronten
   assert.match(legacyBootstrap, /location\.replace\s*\(/);
 });
 
+test('macOS startup markup exposes the native backdrop and bundled icon on both paths', {
+  skip: process.platform !== 'darwin',
+}, t => {
+  const generated = createGeneratedFrontend();
+  t.after(() => fs.rmSync(generated.fixture, { recursive: true, force: true }));
+  const expected = fs.readFileSync(path.join(productionTauriDirectory, 'src-tauri', 'icons', 'ride-monogram', '512x512.png'));
+  for (const directory of [generated.gatewayDirectory, generated.legacyDirectory]) {
+    const html = fs.readFileSync(path.join(directory, 'index.html'), 'utf8');
+    assert.match(html, /<img id="spinner" src="\.\/ride-app-icon\.png" width="84" height="84" alt="R-IDE">/);
+    assert.match(html, /<link rel="preload" as="image" href="\.\/ride-app-icon\.png">/);
+    assert.match(html, /html, body, \.theia-preload, \.ride-bootstrap\s*\{\s*background: transparent !important;/);
+    assert.match(html, /transition: opacity 0\.30s ease-out;/);
+    assert.match(html, /@media \(prefers-reduced-motion: reduce\)/);
+    assert.match(html, /box-shadow: none;\s*backdrop-filter: none;\s*-webkit-backdrop-filter: none;\s*\}\s*<\/style>\s*<img id="spinner"/);
+    assert.doesNotMatch(html, /<svg id="spinner"|favicon\.ico/);
+    assert.deepEqual(fs.readFileSync(path.join(directory, 'ride-app-icon.png')), expected);
+  }
+});
+
+test('a session-aware bundle starts loading before the backend session is ready', async t => {
+  const generated = createGeneratedFrontend(true);
+  t.after(() => fs.rmSync(generated.fixture, { recursive: true, force: true }));
+  const frontend = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-frontend.js'), 'utf8');
+  const events = [];
+  const window = {
+    __rideStartup: {
+      waitForBackendSession() { return new Promise(() => {}); },
+      markBundleLoaded() { events.push('loaded'); }
+    },
+    loadTestBundle() { events.push('import'); return Promise.resolve(); }
+  };
+  await vm.runInNewContext(frontend.replace("import('./bundle.js')", 'window.loadTestBundle()'), { window });
+  assert.deepEqual(events, ['import', 'loaded']);
+});
+
 test('bridge uses one state stream and reports bundle completion once with same-origin credentials', async t => {
   const generated = createGeneratedFrontend();
   t.after(() => fs.rmSync(generated.fixture, { recursive: true, force: true }));
   const bridge = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-bootstrap.js'), 'utf8');
-  const afterBundle = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-after-bundle.js'), 'utf8');
+  const frontend = fs.readFileSync(path.join(generated.gatewayDirectory, 'ride-frontend.js'), 'utf8');
   const harness = executeBridge(bridge);
 
   assert.equal(Object.isFrozen(harness.window.__rideStartup), true);
@@ -282,8 +325,20 @@ test('bridge uses one state stream and reports bundle completion once with same-
   assert.equal(harness.eventSources[0].options.withCredentials, true);
   assert.deepEqual(Object.keys(harness.eventSources[0].options), ['withCredentials']);
 
-  vm.runInNewContext(afterBundle, { window: harness.window });
+  let bundlesLoaded = 0;
+  harness.window.loadTestBundle = () => { bundlesLoaded++; };
+  harness.fetchResponses.push({ ok: false, status: 503 });
+  const loaded = vm.runInNewContext(frontend.replace("import('./bundle.js')", 'window.loadTestBundle()'), { window: harness.window });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bundlesLoaded, 0);
+  harness.eventSources[0].emitState({ state: 'ready', generation: 1 });
+  await loaded;
+  assert.equal(bundlesLoaded, 1);
   await harness.window.__rideStartup.markBundleLoaded();
+  const sessions = harness.requests.filter(request => request.url === '/_ride/startup/session');
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].options.method, 'HEAD');
+  assert.equal(sessions[0].options.credentials, 'same-origin');
   const milestones = harness.requests.filter(request => request.url === '/_ride/startup/milestones');
   assert.equal(milestones.length, 1);
   assert.equal(milestones[0].options.method, 'POST');

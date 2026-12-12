@@ -3,6 +3,7 @@
 applications/tauri/
 applications/browser/pkg.config.js
 applications/browser/ride-esbuild-dedupe.mjs
+applications/browser/standalone-workspace/
 applications/browser/tauri-esbuild-profile-audit.mjs
 applications/browser/tauri-profile.json
 applications/browser/tauri-src/
@@ -18,6 +19,7 @@ theia-extensions/product/src/browser/ride-packaged-smoke-bindings.ts
 theia-extensions/product/src/browser/ride-packaged-smoke.ts
 theia-extensions/product/src/browser/ride-performance-contribution.ts
 theia-extensions/product/src/browser/ride-performance.ts
+theia-extensions/product/src/browser/ride-session-preload.ts
 theia-extensions/product/src/browser/ride-terminal-frontend-contribution.ts
 theia-extensions/product/src/browser/ride-terminal-startup.ts
 theia-extensions/product/src/browser/ride-workbench-contribution.ts

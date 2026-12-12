@@ -21,13 +21,14 @@ use crate::startup_gateway::{
 };
 use crate::startup_metrics::{StartupMetricError, StartupMetrics, StartupMode, StartupRustPhase};
 
-pub const GATEWAY_CAPABILITY_PERMISSIONS: [&str; 12] = [
+pub const GATEWAY_CAPABILITY_PERMISSIONS: [&str; 13] = [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-ride-frontend-ready",
     "allow-ride-performance-snapshot",
     "allow-ride-plugin-directories",
     "allow-ride-record-startup-milestone",
+    "allow-ride-set-macos-glass-theme",
     "allow-ride-show-main-menu",
     "allow-ride-smoke-complete",
     "allow-ride-smoke-plan",
@@ -1011,8 +1012,18 @@ where
             .and_then(|value| value.parse::<i32>().ok())
             .filter(|pgid| *pgid >= 0)
             .ok_or_else(|| "Malformed backend process-scope enumeration row".to_string())?;
-        if columns.next().is_some() {
+        let state = columns.next().and_then(|status| status.bytes().next());
+        if columns.next().is_some()
+            || state.is_some_and(|state| {
+                !matches!(state, b'I' | b'R' | b'S' | b'T' | b'U' | b'Z' | b'?')
+            })
+        {
             return Err("Malformed backend process-scope enumeration row".to_string());
+        }
+        // The direct child is reaped after scope cleanup. A zombie can still
+        // appear in ps even though its group no longer has a signalable member.
+        if state == Some(b'Z') {
+            continue;
         }
         let owned = if let Some(owned_session_id) = owned_session_id {
             session_query(pid, process_pgid)
@@ -1758,7 +1769,7 @@ impl PlatformBackendProcessTree {
         use std::os::unix::process::CommandExt;
 
         #[cfg(target_os = "macos")]
-        let columns = ["-A", "-o", "pid=", "-o", "pgid="];
+        let columns = ["-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="];
         #[cfg(not(target_os = "macos"))]
         let columns = ["-A", "-o", "pid=", "-o", "pgid=", "-o", "sid="];
         let mut command = std::process::Command::new("ps");

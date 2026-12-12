@@ -6,17 +6,8 @@
 
 import { interfaces } from '@theia/core/shared/inversify';
 
-export interface RideTerminalStartupFlags {
-    readonly RIDE_DISABLE_DEFAULT_TERMINAL?: boolean;
-    readonly RIDE_TAURI?: boolean;
-}
-
-export function shouldInitializeDefaultTerminal(
-    flags: RideTerminalStartupFlags,
-    isTauri: () => boolean
-): boolean {
-    return !flags.RIDE_DISABLE_DEFAULT_TERMINAL && !flags.RIDE_TAURI && !isTauri();
-}
+export { shouldInitializeDefaultTerminal } from './ride-default-terminal-policy';
+export type { RideTerminalStartupFlags } from './ride-default-terminal-policy';
 
 export function bindReplacementSingleton<T>(
     bind: interfaces.Bind,

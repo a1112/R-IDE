@@ -34,7 +34,11 @@ impl Fixture {
     }
 
     fn nested_file(label: &str) -> Self {
-        let parent = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        Self::file_below(&std::env::temp_dir(), label)
+    }
+
+    fn file_below(directory: &Path, label: &str) -> Self {
+        let parent = directory.join(Uuid::new_v4().to_string());
         fs::create_dir(&parent).expect("create fixture parent");
         let path = parent.join(format!("{}-{label}", Uuid::new_v4()));
         fs::write(&path, b"fixture").expect("create nested fixture file");
@@ -102,6 +106,7 @@ fn expected(id: u64, source: LaunchSource, workspace: &Path, files: Vec<PathBuf>
         source,
         workspace: workspace.to_path_buf(),
         files,
+        explicit_workspace: false,
     }
 }
 
@@ -111,6 +116,7 @@ fn queue_intent(id: u64) -> LaunchIntent {
         source: LaunchSource::SingleInstance,
         workspace: PathBuf::from(format!("workspace-{id}")),
         files: vec![PathBuf::from(format!("file-{id}.R"))],
+        explicit_workspace: false,
     }
 }
 
@@ -863,6 +869,114 @@ fn uses_the_first_file_parent_as_workspace_and_preserves_file_order() {
 }
 
 #[test]
+fn opens_a_project_directory_as_an_explicit_workspace_without_file_targets() {
+    let project = Fixture::directory();
+    let cwd = project.path().parent().expect("fixture parent");
+    let relative = project.path().file_name().expect("fixture name").to_owned();
+    let actual = parse_args(args([relative]), cwd, LaunchSource::Initial, 22)
+        .expect("project-only launch intent");
+
+    assert_eq!(actual.workspace, canonical(project.path()));
+    assert!(actual.files.is_empty());
+    assert!(actual.explicit_workspace);
+    assert_eq!(
+        serde_json::to_value(&actual).expect("serialize project intent"),
+        serde_json::json!({
+            "id": "22",
+            "source": "initial",
+            "workspace": canonical(project.path()),
+            "files": [],
+            "explicitWorkspace": true,
+        })
+    );
+
+    let url = tauri::Url::from_directory_path(project.path()).expect("Finder directory URL");
+    assert_eq!(
+        parse_opened_urls(&[url], LaunchSource::OpenedUrl, 23),
+        Some(LaunchIntent {
+            id: 23,
+            source: LaunchSource::OpenedUrl,
+            ..actual
+        })
+    );
+}
+
+#[test]
+fn leading_project_directory_keeps_nested_targets_inside_the_project() {
+    let project = Fixture::directory();
+    let unrelated = Fixture::nested_file("unrelated.R");
+    let first = Fixture::file_below(project.path(), "first.R");
+    let second = Fixture::file_below(project.path(), "second.R");
+    let router = LaunchIntentRouter::new(8, None);
+    let report = router.route_forwarded_args(
+        args([
+            OsString::from(project.path()),
+            OsString::from(unrelated.path()),
+            OsString::from(first.path()),
+            OsString::from(second.path()),
+            OsString::from(first.path()),
+        ]),
+        Path::new("."),
+        || {},
+        |_| Ok::<_, ()>(()),
+    );
+    assert!(report.delivered_ids.is_empty());
+    let mut received = Vec::new();
+    router.frontend_ready(|intent| {
+        received.push(intent.clone());
+        Ok::<_, ()>(())
+    });
+    assert_eq!(
+        received,
+        [LaunchIntent {
+            id: 1,
+            source: LaunchSource::SingleInstance,
+            workspace: canonical(project.path()),
+            files: vec![canonical(first.path()), canonical(second.path())],
+            explicit_workspace: true,
+        }]
+    );
+}
+
+#[test]
+fn leading_saved_workspace_is_a_project_target_but_nested_descriptors_remain_files() {
+    let project = Fixture::directory();
+    for name in ["project.code-workspace", "project.theia-workspace"] {
+        let descriptor = Fixture::file_below(project.path(), name);
+        let url = tauri::Url::from_file_path(descriptor.path()).expect("workspace file URL");
+        let intent =
+            parse_opened_urls(&[url], LaunchSource::OpenedUrl, 24).expect("workspace intent");
+        assert_eq!(intent.workspace, canonical(descriptor.path()));
+        assert!(intent.explicit_workspace);
+        assert!(intent.files.is_empty());
+
+        let text_intent = parse_args(
+            args([
+                OsString::from(project.path()),
+                OsString::from(descriptor.path()),
+            ]),
+            Path::new("."),
+            LaunchSource::Initial,
+            25,
+        )
+        .expect("explicit directory with descriptor text target");
+        assert_eq!(text_intent.workspace, canonical(project.path()));
+        assert_eq!(text_intent.files, [canonical(descriptor.path())]);
+    }
+
+    let rstudio = Fixture::file_below(project.path(), "project.Rproj");
+    let legacy = parse_args(
+        args([OsString::from(rstudio.path())]),
+        Path::new("."),
+        LaunchSource::Initial,
+        26,
+    )
+    .expect("RStudio project file retains ordinary file behavior");
+    assert!(!legacy.explicit_workspace);
+    assert_eq!(legacy.files, [canonical(rstudio.path())]);
+}
+
+#[test]
 fn rejects_invalid_candidates_without_discarding_valid_files() {
     let first = Fixture::nested_file("first-valid.rs");
     let second = Fixture::nested_file("second-valid.rs");
@@ -897,14 +1011,12 @@ fn rejects_invalid_candidates_without_discarding_valid_files() {
 }
 
 #[test]
-fn rejects_missing_paths_directories_embedded_nul_and_flags() {
+fn rejects_missing_paths_embedded_nul_and_flags() {
     let missing = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    let directory = Fixture::directory();
     let cwd = std::env::temp_dir();
 
     for invalid in [
         OsString::from(missing),
-        OsString::from(directory.path()),
         OsString::from("contains\0nul.rs"),
         OsString::from("--new-window"),
     ] {

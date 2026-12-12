@@ -140,7 +140,7 @@ function validateInstalledManifest(
     return expected;
 }
 
-function normalizedFeatureGroups(featureGroups, browserDependencies) {
+function normalizedFeatureGroups(featureGroups, browserDependencies, buildTarget) {
     if (!featureGroups || typeof featureGroups !== 'object' || Array.isArray(featureGroups)) {
         throw new Error('Profile configuration must declare a featureGroups inventory.');
     }
@@ -344,7 +344,18 @@ function normalizedFeatureGroups(featureGroups, browserDependencies) {
             if ([...entry.runtimePackages].sort(compareText).join('\0') !== entry.runtimePackages.join('\0')) {
                 throw new Error(`Deferred backend runtime packages in group "${groupName}" must be sorted.`);
             }
-            if (!Number.isSafeInteger(entry.exclusiveInputCount) || entry.exclusiveInputCount <= 0) {
+            const isInputCount = count => Number.isSafeInteger(count) && count > 0;
+            const counts = entry.exclusiveInputCount;
+            let exclusiveInputCount = counts;
+            if (counts && typeof counts === 'object' && !Array.isArray(counts)) {
+                if (!Object.hasOwn(counts, 'default') || Object.entries(counts).some(([target, count]) => (
+                    (target !== 'default' && !/^[a-z0-9]+-[a-z0-9]+$/.test(target)) || !isInputCount(count)
+                ))) {
+                    throw new Error(`Deferred backend exclusive input count in group "${groupName}" must map each canonical build target and default to a positive integer.`);
+                }
+                exclusiveInputCount = Object.hasOwn(counts, buildTarget) ? counts[buildTarget] : counts.default;
+            }
+            if (!isInputCount(exclusiveInputCount)) {
                 throw new Error(`Deferred backend exclusive input count in group "${groupName}" must be a positive integer.`);
             }
             for (const [kind, identity, inventory] of [
@@ -370,7 +381,7 @@ function normalizedFeatureGroups(featureGroups, browserDependencies) {
                 output: entry.output,
                 action: entry.action,
                 runtimePackages: [...entry.runtimePackages],
-                exclusiveInputCount: entry.exclusiveInputCount,
+                exclusiveInputCount,
             };
         }).sort((left, right) => compareText(left.module, right.module));
         const normalizedGroup = {
@@ -490,6 +501,7 @@ function isTheiaExtension(manifest) {
 
 export function resolveProfile({
     profileName = 'tauri-critical',
+    buildTarget = `${process.platform}-${process.arch}`,
     profileConfig,
     browserManifest,
     packageManifests,
@@ -638,7 +650,7 @@ export function resolveProfile({
     const selectedClosure = profileName === 'tauri-critical'
         ? criticalClosure
         : resolveClosure(roots, profileName);
-    const featureGroups = normalizedFeatureGroups(profileConfig.featureGroups, browserDependencies);
+    const featureGroups = normalizedFeatureGroups(profileConfig.featureGroups, browserDependencies, buildTarget);
     const resolvedFeatureGroups = {};
     for (const [groupName, group] of Object.entries(featureGroups)) {
         const blockedRoots = group.blockedRoots.map(entry => {

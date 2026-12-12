@@ -17,6 +17,7 @@ import { RideNativeChrome } from './ride-native-chrome';
 import {
     DEFAULT_RIDE_DEFERRED_WORK_SCHEDULER,
     RideDeferredWorkScheduler,
+    RideEditableWidgetFocus,
     RideOpenRequestContribution,
     RidePluginDeploymentScheduler
 } from './ride-open-request';
@@ -30,6 +31,7 @@ export interface RideOpenRequestBindingIdentifiers {
     readonly openerService: interfaces.ServiceIdentifier<OpenerService>;
     readonly workspaceService: interfaces.ServiceIdentifier<WorkspaceService>;
     readonly deferredWorkScheduler?: interfaces.ServiceIdentifier<RideDeferredWorkScheduler>;
+    readonly getEditableWidgetFocus?: (widget: object) => RideEditableWidgetFocus | undefined;
 }
 
 interface DeferredContainerResolution<T> {
@@ -99,7 +101,9 @@ export function bindRideOpenRequestContribution(
             undefined,
             hostedPlugins.start,
             pluginDeployment,
-            deferredWorkScheduler
+            deferredWorkScheduler,
+            undefined,
+            nativeChrome.isTauri ? identifiers.getEditableWidgetFocus : undefined
         );
     }).inSingletonScope();
     bind(identifiers.contribution).toService(RideOpenRequestContribution);

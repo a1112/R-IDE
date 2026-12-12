@@ -63,12 +63,16 @@ const SCANOSS_BACKEND_DESCRIPTOR = Object.freeze({
     ]),
     exclusiveInputCount: 281,
 });
+const SCANOSS_BACKEND_CONFIGURATION = {
+    ...SCANOSS_BACKEND_DESCRIPTOR,
+    exclusiveInputCount: { default: 281, 'darwin-arm64': 304 },
+};
 
 test('Tauri AI profile declares the exact deferred ScanOSS service edge', () => {
     const browserDirectory = path.join(appDirectory, 'applications', 'browser');
     const profile = JSON.parse(fs.readFileSync(path.join(browserDirectory, 'tauri-profile.json'), 'utf8'));
 
-    assert.deepEqual(profile.featureGroups.ai.deferredBackendModules, [SCANOSS_BACKEND_DESCRIPTOR]);
+    assert.deepEqual(profile.featureGroups.ai.deferredBackendModules, [SCANOSS_BACKEND_CONFIGURATION]);
     for (const field of ['proxy', 'entry']) {
         const source = path.join(browserDirectory, SCANOSS_BACKEND_DESCRIPTOR[field]);
         assert.equal(fs.statSync(source).isFile(), true, `${field} must be a regular source file`);
@@ -453,7 +457,7 @@ test('emits a canonical exact-importer backend contract only for tauri-critical'
                 name: '@theia/scanoss',
                 reason: 'Only the ScanOSS service implementation is deferred.',
             }],
-            deferredBackendModules: [SCANOSS_BACKEND_DESCRIPTOR],
+            deferredBackendModules: [SCANOSS_BACKEND_CONFIGURATION],
         },
     };
     const criticalInput = fixture({
@@ -462,9 +466,16 @@ test('emits a canonical exact-importer backend contract only for tauri-critical'
         featureGroups,
     });
 
-    const critical = resolveProfile(criticalInput);
+    const critical = resolveProfile({ ...criticalInput, buildTarget: 'linux-x64' });
     assert.deepEqual(critical.featureGroups.ai.deferredBackendModules, [SCANOSS_BACKEND_DESCRIPTOR]);
     assert.ok(critical.extensions.includes('@theia/scanoss'));
+
+    const appleSilicon = resolveProfile({ ...criticalInput, buildTarget: 'darwin-arm64' });
+    assert.deepEqual(appleSilicon.featureGroups.ai.deferredBackendModules, [{
+        ...SCANOSS_BACKEND_DESCRIPTOR,
+        exclusiveInputCount: 304,
+    }]);
+    assert.notEqual(appleSilicon.digest, critical.digest);
 
     const full = resolveProfile({
         ...criticalInput,
@@ -517,6 +528,8 @@ test('rejects ambiguous, unsafe, or non-CJS deferred backend edge declarations',
         ['runtimePackages', ['scanoss', '@grpc/grpc-js'], /runtime packages.*sorted/i],
         ['exclusiveInputCount', 0, /exclusive input count.*positive integer/i],
         ['exclusiveInputCount', 318.5, /exclusive input count.*positive integer/i],
+        ['exclusiveInputCount', { 'darwin-arm64': 304 }, /exclusive input count.*default/i],
+        ['exclusiveInputCount', { default: 281, 'darwin-arm64': -1 }, /exclusive input count.*positive integer/i],
     ]) {
         assert.throws(
             () => resolveProfile(input([{ ...SCANOSS_BACKEND_DESCRIPTOR, [field]: value }])),
@@ -947,6 +960,8 @@ test('Tauri browser build splits only the ESM main entry and keeps classic worke
     assert.equal(plans.main.chunkNames, 'chunks/[name]-[hash]');
     assert.equal(plans.main.preserveSymlinks, true);
     assert.equal(plans.main.plugins[0].name, 'ride-tauri-deferred-frontend-alias');
+    assert.ok(plans.main.plugins.some(plugin => plugin.name === 'ride-macos-font-widths'));
+    assert.ok(plans.classic.every(plan => !plan.plugins.some(plugin => plugin.name === 'ride-macos-font-widths')));
     assert.equal(plans.main.alias, undefined);
     assert.deepEqual(plans.classic.map(plan => ({
         entries: Object.keys(plan.entryPoints),
@@ -1123,6 +1138,30 @@ test('generated frontend HTML uses one external module script in build and watch
     assert.equal(await fs.promises.readFile(indexPath, 'utf8'), moduleHtml);
     await onEnd({ errors: [] });
     assert.equal(await fs.promises.readFile(indexPath, 'utf8'), moduleHtml);
+
+    const indexWithHead = '<head></head>' + html;
+    await fs.promises.writeFile(indexPath, indexWithHead);
+    const entry = 'lib/frontend/bundle.js';
+    const big = 'lib/frontend/chunks/large.js';
+    const small = 'lib/frontend/chunks/small.js';
+    const lazy = 'lib/frontend/chunks/lazy.js';
+    const hook = 'node_modules/theia-ide-product-ext/lib/browser/ride-session-preload.js';
+    const outputs = {
+        [entry]: { inputs: { [hook]: { bytesInOutput: 10 } }, imports: [
+            { kind: 'import-statement', path: small }, { kind: 'dynamic-import', path: lazy }, { kind: 'import-statement', path: big }
+        ] },
+        [small]: { bytes: 20 }, [big]: { bytes: 40 }, [lazy]: { bytes: 200, inputs: { [hook]: { bytesInOutput: 10 } } }
+    };
+    await onEnd({ errors: [], metafile: { outputs } });
+    const hinted = await fs.promises.readFile(indexPath, 'utf8');
+    assert.match(hinted, /large\.js[\s\S]*small\.js[\s\S]*<\/head>/);
+    assert.doesNotMatch(hinted, /lazy\.js/);
+    assert.match(hinted, /data-ride-session-preload/);
+    await onEnd({ errors: [], metafile: { outputs } });
+    assert.equal(await fs.promises.readFile(indexPath, 'utf8'), hinted);
+    outputs[entry] = { inputs: {}, imports: [] };
+    await onEnd({ errors: [], metafile: { outputs } });
+    assert.equal(await fs.promises.readFile(indexPath, 'utf8'), '<head></head>' + moduleHtml);
 });
 
 test('secondary-window source uses a dynamic proxy and a concrete disposable adapter', async () => {

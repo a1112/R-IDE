@@ -43,7 +43,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::fs::File;
-use tokio::io::{copy_bidirectional, AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
+use tokio::io::{copy_bidirectional, AsyncRead, AsyncReadExt, AsyncWrite, BufReader, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{
     broadcast, mpsc, oneshot, watch, Mutex, Notify, OwnedSemaphorePermit, Semaphore,
@@ -57,6 +57,7 @@ const NOT_FOUND_BODY: &[u8] = b"Not Found";
 const INDEX_PATH: &str = "/index.html";
 const SESSION_COOKIE_NAME: &str = "ride_session";
 const STATIC_ASSET_CHUNK_SIZE: usize = 16 * 1024;
+const STATIC_FILE_READ_BUFFER: usize = 128 * 1024;
 const CONTROL_BODY_LIMIT: usize = 256;
 const BACKEND_UNAVAILABLE_BODY: &[u8] = b"{\"error\":\"backend_unavailable\"}";
 const BACKEND_PROXY_FAILED_BODY: &[u8] = b"{\"error\":\"backend_proxy_failed\"}";
@@ -1431,6 +1432,10 @@ async fn serve_connection(
     service: StaticGatewayService,
     http_header_read_timeout: Duration,
 ) {
+    // The upgraded connection carries small, sequential workbench RPC frames.
+    if let Err(error) = stream.set_nodelay(true) {
+        log::debug!("Could not disable Nagle on the frontend connection: {error}");
+    }
     let request_service = service_fn(move |request| {
         let service = service.clone();
         async move { Ok::<_, Infallible>(service.handle(request).await) }
@@ -1466,7 +1471,9 @@ impl BackendProxy {
     fn build_client() -> Client<HttpConnector, UploadCompletionBody> {
         let mut builder = Client::builder(TokioExecutor::new());
         builder.retry_canceled_requests(false);
-        builder.build(HttpConnector::new())
+        let mut connector = HttpConnector::new();
+        connector.set_nodelay(true);
+        builder.build(connector)
     }
 
     async fn client_for_generation(
@@ -1683,17 +1690,37 @@ impl BackendProxy {
     }
 }
 
+#[cfg(target_os = "macos")]
+const PLUGIN_WEBVIEW_HOST_SUFFIX: &str = ".webview.localhost";
+
+#[cfg(target_os = "macos")]
+pub(crate) fn plugin_webview_host_pattern(public_authority: &str) -> Option<String> {
+    let (_, port) = public_authority.rsplit_once(':')?;
+    Some(format!("{{{{uuid}}}}{PLUGIN_WEBVIEW_HOST_SUFFIX}:{port}"))
+}
+
 impl StaticGatewayService {
     async fn handle(&self, request: Request<hyper::body::Incoming>) -> Response<GatewayBody> {
-        if !self.has_valid_request_envelope(&request) {
-            return not_found();
-        }
         let raw_path = request.uri().path();
         let route = match self.routes.classify(raw_path) {
             Ok(route) => route,
             Err(_) => return not_found(),
         };
 
+        #[cfg(target_os = "macos")]
+        if route == RouteKind::PluginWebview {
+            if self.has_valid_plugin_webview_envelope(&request)
+                && !request_attempts_upgrade(request.headers())
+            {
+                // This origin can read only bundled WebView assets. It has no
+                // workbench cookie, native capability, or backend proxy.
+                return self.static_asset(request).await;
+            }
+            return not_found();
+        }
+        if !self.has_valid_request_envelope(&request) {
+            return not_found();
+        }
         if route == RouteKind::Bootstrap {
             return self.bootstrap(request).await;
         }
@@ -1708,6 +1735,8 @@ impl StaticGatewayService {
             RouteKind::Backend => self.backend_proxy.forward(request).await,
             RouteKind::Control => self.control(request).await,
             RouteKind::Bootstrap => not_found(),
+            #[cfg(target_os = "macos")]
+            RouteKind::PluginWebview => not_found(),
         }
     }
 
@@ -1718,10 +1747,27 @@ impl StaticGatewayService {
         match path.0.as_str() {
             "/_ride/startup/status" => self.startup_status(request).await,
             "/_ride/startup/events" => self.startup_events(request).await,
+            "/_ride/startup/session" => self.startup_session(request).await,
             "/_ride/startup/milestones" => self.startup_milestone(request).await,
             "/_ride/startup/retry" => self.startup_retry(request).await,
             _ => not_found(),
         }
+    }
+
+    async fn startup_session(
+        &self,
+        mut request: Request<hyper::body::Incoming>,
+    ) -> Response<GatewayBody> {
+        if request.uri().query().is_some() || !request.body().is_end_stream() {
+            return not_found();
+        }
+        if request.method() != Method::HEAD {
+            return control_error(StatusCode::METHOD_NOT_ALLOWED, b"method_not_allowed");
+        }
+        // The gateway serves its own index. Request the sidecar's index so
+        // Theia can set its HttpOnly browser connection cookie before RPC.
+        *request.uri_mut() = Uri::from_static("/");
+        self.backend_proxy.forward(request).await
     }
 
     async fn startup_status(
@@ -1926,29 +1972,26 @@ impl StaticGatewayService {
     }
 
     fn has_valid_request_envelope(&self, request: &Request<hyper::body::Incoming>) -> bool {
-        if request.uri().scheme().is_some() || request.uri().authority().is_some() {
-            return false;
-        }
-        let mut hosts = request.headers().get_all(HOST).iter();
-        let Some(host) = hosts.next() else {
+        request_host_and_origin(request).is_some_and(|(host, origin)| {
+            host == self.public_authority
+                && origin.is_none_or(|origin| origin == self.public_origin)
+        })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn has_valid_plugin_webview_envelope(&self, request: &Request<hyper::body::Incoming>) -> bool {
+        let Some((host, origin)) = request_host_and_origin(request) else {
             return false;
         };
-        if hosts.next().is_some()
-            || host.to_str().ok() != Some(self.public_authority.as_str())
-            || request.headers().contains_key("forwarded")
-            || request.headers().contains_key("x-forwarded-host")
-        {
+        let Some((name, port)) = host.rsplit_once(':') else {
             return false;
-        }
-
-        let mut origins = request.headers().get_all(ORIGIN).iter();
-        if let Some(origin) = origins.next() {
-            if origins.next().is_some() || origin.to_str().ok() != Some(self.public_origin.as_str())
-            {
-                return false;
-            }
-        }
-        true
+        };
+        let Some(id) = name.strip_suffix(PLUGIN_WEBVIEW_HOST_SUFFIX) else {
+            return false;
+        };
+        self.public_authority.rsplit_once(':').map(|(_, port)| port) == Some(port)
+            && Uuid::try_parse(id).is_ok_and(|uuid| uuid.hyphenated().to_string() == id)
+            && origin.is_none_or(|origin| origin.strip_prefix("http://") == Some(host))
     }
 
     async fn bootstrap(&self, request: Request<hyper::body::Incoming>) -> Response<GatewayBody> {
@@ -2052,6 +2095,29 @@ impl StaticGatewayService {
             .body(stream_static_file(file, asset.binding.content_length))
             .expect("fixed static response must be valid")
     }
+}
+
+fn request_host_and_origin(
+    request: &Request<hyper::body::Incoming>,
+) -> Option<(&str, Option<&str>)> {
+    if request.uri().scheme().is_some()
+        || request.uri().authority().is_some()
+        || request.headers().contains_key("forwarded")
+        || request.headers().contains_key("x-forwarded-host")
+    {
+        return None;
+    }
+    let mut hosts = request.headers().get_all(HOST).iter();
+    let mut origins = request.headers().get_all(ORIGIN).iter();
+    let host = hosts.next()?.to_str().ok()?;
+    let origin = match origins.next() {
+        Some(value) => Some(value.to_str().ok()?),
+        None => None,
+    };
+    if hosts.next().is_some() || origins.next().is_some() {
+        return None;
+    }
+    Some((host, origin))
 }
 
 fn request_attempts_upgrade(headers: &HeaderMap) -> bool {
@@ -3196,8 +3262,11 @@ fn empty_body() -> GatewayBody {
 }
 
 fn stream_static_file(file: File, content_length: u64) -> GatewayBody {
-    let stream = ReaderStream::with_capacity(file.take(content_length), STATIC_ASSET_CHUNK_SIZE)
-        .map_ok(Frame::data);
+    // Amortize blocking file reads for the multi-MiB bundles while retaining
+    // the existing HTTP frame size and per-connection memory bound.
+    let capacity = content_length.min(STATIC_FILE_READ_BUFFER as u64) as usize;
+    let file = BufReader::with_capacity(capacity, file.take(content_length));
+    let stream = ReaderStream::with_capacity(file, STATIC_ASSET_CHUNK_SIZE).map_ok(Frame::data);
     StreamBody::new(stream).boxed()
 }
 
@@ -3320,6 +3389,8 @@ pub enum RouteKind {
     Control,
     Static,
     Backend,
+    #[cfg(target_os = "macos")]
+    PluginWebview,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3451,6 +3522,10 @@ impl RouteTable {
     pub fn classify(&self, path: &str) -> Result<RouteKind, PathError> {
         let path = NormalizedPath::parse(path)?;
         let normalized = path.0.as_str();
+        #[cfg(target_os = "macos")]
+        if normalized.starts_with("/webview/") {
+            return Ok(RouteKind::PluginWebview);
+        }
         let kind = if normalized
             .strip_prefix("/_ride/bootstrap/")
             .is_some_and(|capability| !capability.is_empty())

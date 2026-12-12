@@ -28,14 +28,14 @@
           "files.enableTrash": false,
           "security.workspace.trust.enabled": false,
           "workbench.startupEditor": "none",
-          "workbench.colorTheme": "dark",
-          "editor.fontFamily": "'JetBrains Mono', Consolas, 'Courier New', monospace",
-          "editor.fontSize": 15,
+          "workbench.colorTheme": "light",
+          "editor.fontFamily": "'JetBrains Mono', Menlo, 'Cascadia Mono', Consolas, Monaco, 'DejaVu Sans Mono', 'Liberation Mono', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace",
+          "editor.fontSize": 16,
           "editor.lineHeight": 24,
           "editor.minimap.enabled": false,
           "editor.renderLineHighlight": "line",
-          "terminal.integrated.fontFamily": "Cascadia Mono, Consolas, monospace",
-          "terminal.integrated.fontSize": 13
+          "terminal.integrated.fontFamily": "'JetBrains Mono', Menlo, 'Cascadia Mono', Consolas, Monaco, 'DejaVu Sans Mono', 'Liberation Mono', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', monospace",
+          "terminal.integrated.fontSize": 14
         },
         "reloadOnReconnect": true
       }

@@ -16,7 +16,19 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
-const { validatePackagedProfileAssets } = require('./copy-build-tree');
+const {
+  assertRequiredRegularFiles,
+  requiredPluginWebviewFiles,
+  validatePackagedProfileAssets,
+} = require('./copy-build-tree');
+const { verifyPluginPayload } = require('./verify-plugin-payload');
+
+const [flag, appPath, ...otherArgs] = process.argv.slice(2);
+if (flag !== undefined && (flag !== '--macos-app' || !appPath || otherArgs.length > 0)) {
+  console.error('Usage: node verify-build.js [--macos-app <path to R-IDE.app>]');
+  process.exit(2);
+}
+const installedResources = appPath ? path.resolve(appPath, 'Contents', 'Resources') : undefined;
 
 console.log('====================================');
 console.log('R-IDE Tauri Build Verification');
@@ -142,47 +154,35 @@ console.log();
 
 // 6. Check the packaged profile identity and deferred chunks.
 console.log('6. Checking packaged Tauri profile assets...');
-const packagedFrontendDir = path.join(__dirname, 'browser-frontend');
-const packagedBackendDir = path.join(__dirname, 'resources/backend');
+const packagedFrontendDir = installedResources
+  ? path.join(installedResources, 'lib/frontend')
+  : path.join(__dirname, 'browser-frontend');
+const packagedBackendDir = path.join(installedResources ?? __dirname, 'resources/backend');
 try {
   const packagedProfile = validatePackagedProfileAssets(packagedFrontendDir, packagedBackendDir);
-  logSuccess('Packaged profile manifest: browser-frontend/ride-tauri-profile.json');
-  logSuccess('Packaged profile manifest: resources/backend/ride-tauri-profile.json');
+  logSuccess(`Packaged profile manifest: ${path.join(packagedFrontendDir, 'ride-tauri-profile.json')}`);
+  logSuccess(`Packaged profile manifest: ${path.join(packagedBackendDir, 'ride-tauri-profile.json')}`);
   logSuccess(`Frontend/backend profile identity matches: ${packagedProfile.manifest.profile}/${packagedProfile.manifest.buildId}`);
   for (const chunk of packagedProfile.chunks) {
     logSuccess(`Packaged deferred feature chunk: ${chunk.groupName}/${chunk.name}`);
+  }
+  if (installedResources || process.platform === 'darwin') {
+    assertRequiredRegularFiles(path.join(packagedFrontendDir, 'webview'), requiredPluginWebviewFiles);
+    logSuccess('Packaged Theia plugin WebView assets are present');
   }
 } catch (error) {
   logError(error.message);
 }
 console.log();
 
-// 7. 检查插件
-console.log('7. Checking VSCode plugins...');
-const pluginsDir = path.join(__dirname, '../../plugins');
-if (fs.existsSync(pluginsDir)) {
-  const pluginCount = fs.readdirSync(pluginsDir).filter(f => {
-    const pluginPath = path.join(pluginsDir, f);
-    return fs.statSync(pluginPath).isDirectory() && !f.startsWith('.');
-  }).length;
-
-  if (pluginCount > 0) {
-    logSuccess(`Found ${pluginCount} plugins`);
-  } else {
-    logWarning('No plugins found. Run from app/: yarn download:plugins');
-  }
-} else {
-  logWarning('Plugins directory not found. Run from app/: yarn download:plugins');
-}
-
-const bundledLanguagePack = path.join(
-  __dirname,
-  'resources/plugins/MS-CEINTL.vscode-language-pack-zh-hans/extension/package.json'
-);
-if (fs.existsSync(bundledLanguagePack)) {
-  logSuccess('Simplified Chinese language pack is included in the desktop plugin profile');
-} else {
-  logError('Simplified Chinese language pack is missing from the desktop plugin profile');
+// 7. Check the plugin payload that will actually be loaded.
+const packagedPluginsDir = path.join(installedResources ?? __dirname, 'resources/plugins');
+console.log(`7. Checking packaged VS Code plugins at ${packagedPluginsDir}...`);
+try {
+  const { pluginCount, main, browser } = verifyPluginPayload(packagedPluginsDir);
+  logSuccess(`Verified ${pluginCount} packaged plugins (${main} Node entries, ${browser} browser entries)`);
+} catch (error) {
+  logError(error.message);
 }
 console.log();
 
